@@ -1,4 +1,5 @@
-# Build the AUR package from a release tag, test it, and publish it to the AUR.
+# Build the AUR package from a release tag, test it, attach the result to the
+# GitHub release, and publish quorate and quorate-bin to the AUR.
 #
 # Runs when a v* tag is pushed. Run it by hand with an existing tag to retry, or
 # to publish a pkgrel bump: PKGBUILD comes from the branch the run is started on.
@@ -23,15 +24,15 @@ defaults:
   run:
     shell: bash
 
-env:
-  PKGNAME: quorate
-
 jobs:
   # Runs third-party build code, so it never gets the AUR key.
   build:
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
+    outputs:
+      ver: ${{ steps.pack.outputs.ver }}
+      file: ${{ steps.pack.outputs.file }}
     steps:
       - name: Prepare container
         run: |
@@ -51,6 +52,8 @@ jobs:
           fi
           grep -qx "version = \"$ver\"" src-tauri/Cargo.toml
           grep -q "\"version\": \"$ver\"" src-tauri/tauri.conf.json
+          deps() { bash -c 'source "$1"; printf "%s\n" "${depends[@]}" "${optdepends[@]}"' _ "$1"; }
+          diff <(deps packaging/aur/PKGBUILD) <(deps packaging/aur-bin/PKGBUILD)
 
       - name: Build and test
         run: |
@@ -68,16 +71,99 @@ jobs:
           set -euo pipefail
           cd /pkg
           namcap PKGBUILD || true
-          namcap "$PKGNAME"-*.pkg.tar.zst || true
-          pacman -U --noconfirm "$PKGNAME"-*.pkg.tar.zst >/dev/null
+          namcap quorate-*.pkg.tar.zst || true
+          pacman -U --noconfirm quorate-*.pkg.tar.zst >/dev/null
           if ldd /usr/bin/quorate | grep 'not found'; then exit 1; fi
           test -f /usr/share/applications/quorate.desktop
           # The tray library is loaded with dlopen, so ldd does not see it.
           test -e /usr/lib/libayatana-appindicator3.so.1
 
+      - name: Pack the program for quorate-bin
+        id: pack
+        run: |
+          set -euo pipefail
+          cd /pkg
+          ver=$(sed -n 's/^\tpkgver = //p' .SRCINFO); rel=$(sed -n 's/^\tpkgrel = //p' .SRCINFO)
+          file="quorate-$ver-$rel-x86_64.tar.gz"
+          mkdir out
+          bsdtar -cz --uid 0 --gid 0 -f "out/$file" --include 'usr*' "@quorate-$ver-$rel-x86_64.pkg.tar.zst"
+          printf 'ver=%s\nfile=%s\n' "$ver" "$file" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: aur
+          name: aur-quorate
+          include-hidden-files: true
+          path: |
+            /pkg/PKGBUILD
+            /pkg/.SRCINFO
+            /pkg/LICENSE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: /pkg/out
+
+  # The only job that may write to the repository; it runs no project code.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.build.outputs.ver }}
+      FILE: ${{ needs.build.outputs.file }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: program
+
+      - name: Attach to the GitHub release
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "Quorate ${TAG#v}" --generate-notes
+          # Never replace a published file: people's checksums would stop matching.
+          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qxF "$FILE"; then
+            echo "$FILE is already there"
+          else
+            gh release upload "$TAG" "$FILE"
+          fi
+
+  build-bin:
+    needs: [build, release]
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Prepare container
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed base-devel git namcap pacman-contrib >/dev/null
+          useradd -m builder
+
+      - uses: actions/checkout@v5
+
+      - name: Build and install from the release
+        run: |
+          set -euo pipefail
+          install -d -o builder /pkg
+          install -o builder -m644 packaging/aur-bin/{PKGBUILD,LICENSE} /pkg
+          rel=$(sed -n 's/^pkgrel=//p' packaging/aur/PKGBUILD)
+          cd /pkg
+          sed -i "s/^pkgver=.*/pkgver=${{ needs.build.outputs.ver }}/; s/^pkgrel=.*/pkgrel=$rel/; /^# The version, release/,/^# when a release/d" PKGBUILD
+          su builder -c 'updpkgsums && makepkg --printsrcinfo > .SRCINFO && makepkg -f --nodeps --noconfirm'
+          cat PKGBUILD
+          namcap PKGBUILD || true
+          namcap quorate-bin-*.pkg.tar.zst || true
+          pacman -U --noconfirm quorate-bin-*.pkg.tar.zst >/dev/null
+          if ldd /usr/bin/quorate | grep 'not found'; then exit 1; fi
+          test -f /usr/share/applications/quorate.desktop
+          test -e /usr/lib/libayatana-appindicator3.so.1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aur-quorate-bin
           include-hidden-files: true
           path: |
             /pkg/PKGBUILD
@@ -85,7 +171,7 @@ jobs:
             /pkg/LICENSE
 
   publish:
-    needs: build
+    needs: [build, build-bin]
     runs-on: ubuntu-latest
     env:
       # Pinned; matches the fingerprint published on https://aur.archlinux.org
@@ -94,7 +180,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: aur
+          pattern: aur-*
           path: pkg
 
       - name: Publish to AUR
@@ -115,13 +201,15 @@ jobs:
           echo "$AUR_HOST_KEY" > "$ssh_dir/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
 
-          git clone -q "ssh://aur@aur.archlinux.org/${PKGNAME}.git" aur
-          cp pkg/PKGBUILD pkg/.SRCINFO pkg/LICENSE aur/
-          cd aur
-          git checkout -q -B master
-          git add PKGBUILD .SRCINFO LICENSE
-          if git diff --cached --quiet; then echo "AUR already up to date"; exit 0; fi
-          ver=$(sed -n 's/^\tpkgver = //p' .SRCINFO)-$(sed -n 's/^\tpkgrel = //p' .SRCINFO)
-          git -c user.name="$AUR_GIT_NAME" -c user.email="$AUR_GIT_EMAIL" commit -q -m "Update to ${ver}"
-          git push -q origin master
-          echo "published ${ver}"
+          for name in quorate quorate-bin; do (
+            git clone -q "ssh://aur@aur.archlinux.org/$name.git" "$name"
+            cp pkg/"aur-$name"/{PKGBUILD,.SRCINFO,LICENSE} "$name/"
+            cd "$name"
+            git checkout -q -B master
+            git add PKGBUILD .SRCINFO LICENSE
+            if git diff --cached --quiet; then echo "$name: already up to date"; exit 0; fi
+            ver=$(sed -n 's/^\tpkgver = //p' .SRCINFO)-$(sed -n 's/^\tpkgrel = //p' .SRCINFO)
+            git -c user.name="$AUR_GIT_NAME" -c user.email="$AUR_GIT_EMAIL" commit -q -m "Update to ${ver}"
+            git push -q origin master
+            echo "$name: published ${ver}"
+          ); done

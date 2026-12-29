@@ -21,7 +21,7 @@ Not affiliated with Proxmox Server Solutions GmbH.
 Not covered yet: firewall, node and storage setup, SDN, Ceph and user management.
 
 ## Install
-Arch Linux: [`quorate`](https://aur.archlinux.org/packages/quorate) on the AUR, for example `yay -S quorate`.
+Arch Linux: [`quorate`](https://aur.archlinux.org/packages/quorate) on the AUR, or [`quorate-bin`](https://aur.archlinux.org/packages/quorate-bin) to skip compiling. For example, `yay -S quorate-bin`.
 To build a checkout instead: `cd packaging && makepkg -si`. Tested on Linux only, with Proxmox VE 9.3.
 
 ## API token
@@ -75,7 +75,8 @@ Self-signed certificates are pinned by SHA-256 fingerprint.
 Regenerate `THIRD-PARTY-LICENSES.txt` with `python3 scripts/licenses.py` after changing dependencies.
 
 To release, set the version in `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` and
-`packaging/aur/PKGBUILD`, then push a `v*` tag. The `aur` workflow builds, tests and publishes the package.
+`packaging/aur/PKGBUILD`, then push a `v*` tag. The `aur` workflow builds and tests it,
+attaches the program to the GitHub release (creating it if needed), and publishes `quorate` and `quorate-bin`.
 
 ## License
 [MIT](LICENSE). Bundled libraries keep their own licenses: see [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
