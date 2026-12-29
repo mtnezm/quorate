@@ -34,6 +34,35 @@ export async function demoUpload(at: Resource, content: string, onProgress: (p: 
   volumes.push({ volid: `${at.storage}:iso/sample.iso`, content, size: 1e9, ctime: now() }); return start({ node: at.node, vmid: "" }, "imgcopy");
 }
 
+const fw: Record<string, any> = {
+  "/cluster/firewall": { options: { enable: 0, digest: "aa" }, rules: [{ type: "in", action: "ACCEPT", macro: "SSH", source: "dc/office", enable: 1, comment: "admins" }, { type: "in", action: "DROP", proto: "tcp", dport: "8006", enable: 0 }], aliases: [{ name: "office", cidr: "192.0.2.0/24", comment: "HQ" }], ipset: { blocked: [{ cidr: "198.51.100.0/24" }] }, groups: { web: [{ type: "in", action: "ACCEPT", macro: "HTTPS", enable: 1 }] } },
+  "/nodes/n1/firewall": { options: { digest: "aa" }, rules: [] },
+  "/nodes/n1/qemu/100/firewall": { options: { enable: 1, digest: "aa" }, rules: [{ type: "group", action: "web", enable: 1 }, { type: "in", action: "ACCEPT", proto: "udp", dport: "51820", enable: 1, comment: "VPN" }, { type: "in", action: "REJECT", source: "+dc/blocked", enable: 1, log: "info" }], aliases: [], ipset: {} },
+};
+const listed = (l: any[]) => l.map((x, pos) => ({ ...x, pos, digest: "ab" })), fwAt = (s: any) => (s.at === "node" ? `/nodes/${s.node}/firewall` : s.at === "guest" ? `/nodes/${s.node}/${s.kind}/${s.vmid}/firewall` : "/cluster/firewall");
+const fwOf = (base: string) => (fw[base] ??= { options: { digest: "aa" }, rules: [], aliases: [], ipset: {} });
+function fwGet(p: string) {
+  const [, base, what, name] = p.split("?")[0].match(/^(.*\/firewall)\/(\w+)(?:\/(.+))?$/)!, f = fwOf(base);
+  if (what === "macros") return [{ macro: "HTTPS", descr: "Hypertext Transfer Protocol (WWW) over SSL" }, { macro: "SSH", descr: "Secure shell traffic" }];
+  if (what === "refs") return [{ type: "alias", name: "office", scope: "dc" }, { type: "ipset", name: "blocked", scope: "dc" }];
+  if (what === "log") return [{ n: 1, t: "100 6 tap100i0-IN 29/Dec/2026:10:00:00 +0100 policy DROP: SRC=203.0.113.9 DST=10.0.0.5 PROTO=TCP DPT=23" }];
+  if (what === "rules") return listed(f.rules);
+  if (name) return what === "groups" ? listed(f.groups[name]) : f.ipset[name];
+  return structuredClone(what === "ipset" || what === "groups" ? Object.keys(f[what] ?? {}).map((n) => ({ [what === "groups" ? "group" : "name"]: n, digest: "ab" })) : f[what]);
+}
+async function fwSet(cmd: string, a: any) {
+  sent({ cmd, ...a });
+  if (cmd === "fw_enable") { await new Promise((r) => setTimeout(r, 300)); fwOf("/cluster/firewall").options.enable = 1; return null; }
+  const f = fwOf(fwAt(a.scope)), l = a.scope.at === "group" ? f.groups[a.scope.group] : f.rules, edit = (x: any) => { Object.assign(x, a.set); if ("enable" in a.set) x.enable = +a.set.enable; for (const d of a.delete) delete x[d]; };
+  if (cmd === "fw_options") edit(f.options);
+  if (cmd === "fw_rule_save") { if (a.pos === null) { const x = {}; edit(x); l.unshift(x); } else edit(l[a.pos]); }
+  if (cmd === "fw_rule_move") l.splice(a.to, 0, l.splice(a.pos, 1)[0]);
+  if (cmd === "fw_rule_delete") l.splice(a.pos, 1);
+  if (cmd === "fw_item_save") { if (a.what === "entry") f.ipset[a.name].push({ ...a.set }); else if (a.what === "alias") { f.aliases = f.aliases.filter((x: any) => x.name !== a.name); f.aliases.push({ name: a.name, ...a.set }); } else f[a.what === "group" ? "groups" : "ipset"][a.name] = []; }
+  if (cmd === "fw_item_delete") { if (a.what === "entry") f.ipset[a.name] = f.ipset[a.name].filter((x: any) => x.cidr !== a.entry); else if (a.what === "alias") f.aliases = f.aliases.filter((x: any) => x.name !== a.name); else { const s = f[a.what === "group" ? "groups" : "ipset"]; if (s[a.name].length) throw `500: '${a.name}' is not empty`; delete s[a.name]; } }
+  return null;
+}
+
 /** A pretend shell: echoes what you type. */
 export async function demoConsole(r: Resource, onData: (d: ArrayBuffer) => void): Promise<Session> {
   if (r.cluster === "b") throw "403: Permission check failed (/nodes/edge1, Sys.Console)";
@@ -58,6 +87,7 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
     if (cmd === "guest_create") { if (a.options.name === "refused") throw "403: Permission check failed"; res[a.cluster].push(vm(a.vmid, a.options.name ?? a.options.hostname, a.node, a.kind, "stopped")); return start(a, "qmcreate"); }
     return start(a, ({ guest_template: "qmtemplate", disk_grow: "resize", disk_move: "qmmove", job_run: "vzdump" } as Record<string, string>)[cmd] ?? "download");
   }
+  if (cmd.startsWith("fw_")) return fwSet(cmd, a);
   if (cmd === "volume_protect") { volumes.find((v) => v.volid === a.volid)!.protected = a.on ? 1 : 0; return null; }
   if (cmd === "volume_delete") { volumes.splice(volumes.findIndex((v) => v.volid === a.volid), 1); return start({ ...a, vmid: "" }, "imgdel"); }
   if (cmd === "guest_backup") { sent(a); return start(a, "vzdump"); }
@@ -82,6 +112,7 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
   if (p.includes("/feature")) return { hasFeature: 1, nodes: p.includes("/qemu/900/") ? ["n1"] : ["n1", "n2"] };
   if (/\/storage\?format/.test(p)) return ["local", "nas"].map((storage) => ({ storage, formats: { supported: ["qcow2", "raw", "vmdk"], default: "qcow2" } }));
   if (p === "/cluster/nextid") return "120";
+  if (p.includes("/firewall/")) return fwGet(p);
   if (p === "/cluster/backup") return structuredClone(jobs);
   if (p === "/cluster/ha/resources") return structuredClone(ha);
   if (p === "/cluster/ha/rules") return structuredClone(rules);

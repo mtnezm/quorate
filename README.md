@@ -16,9 +16,10 @@ Not affiliated with Proxmox Server Solutions GmbH.
   make backups (with the options of the web UI), restore (as a new guest or over the old one), protect and delete them.
 - **Nodes:** graphs from the last hour to the last year, services, pending updates, disks, network and system log.
 - **Clusters:** backup jobs, replication, high availability (guests and rules).
+- **Firewall** of clusters, nodes and guests: rules, security groups, IP sets, aliases, options and logs. Turning it on is only kept if Quorate can still connect.
 - A live list of tasks with their logs. Close to tray.
 
-Not covered yet: firewall, node and storage setup, SDN, Ceph and user management.
+Not covered yet: node and storage setup, SDN, Ceph and user management.
 
 ## Install
 Arch Linux: [`quorate`](https://aur.archlinux.org/packages/quorate) on the AUR, or [`quorate-bin`](https://aur.archlinux.org/packages/quorate-bin) to skip compiling. For example, `yay -S quorate-bin`.
@@ -41,12 +42,14 @@ Then add `quorate@pve!desktop` in the app. Grant more only as you need it:
 | Uploading and deleting ISOs and templates | `PVEDatastoreAdmin` on `/storage` |
 | Downloading from any URL | a custom role with `Sys.AccessNetwork`, on `/nodes` |
 | Changing backup jobs | a custom role with `Sys.Modify` on `/`, and `PVEDatastoreAdmin` on `/storage` |
+| Changing the firewall of guests | `PVEVMAdmin` on `/vms` |
+| Changing the firewall of nodes and clusters | a custom role with `Sys.Modify`, on `/nodes` and `/` |
 | Changing HA | `PVESysAdmin` on `/` |
 | Mapped USB and PCI devices | `PVEMappingUser` on `/mapping` |
 | Node shell and system log | `PVESysAdmin` on `/nodes` |
 | Restarting services | a custom role that also has `Sys.Modify`, on `/nodes` |
 
-`Sys.Modify` on `/` lets the token change settings of the whole cluster. Skip it if you rarely edit backup jobs.
+`Sys.Modify` on `/` lets the token change settings of the whole cluster. Skip it if you rarely edit backup jobs or the cluster's firewall.
 
 Consoles need a recent Proxmox VE 9: older versions refuse API tokens there.
 The node shell asks for a login, because only `root@pam` itself gets a direct root shell.

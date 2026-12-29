@@ -9,13 +9,6 @@ use tauri_plugin_dialog::DialogExt;
 type Form = Vec<(&'static str, String)>;
 type Options = BTreeMap<String, String>;
 
-/// Turns the UI's options into a form, refusing any that are not on the list.
-fn pick(set: Options, allowed: &[&'static str]) -> Res<Form> {
-    set.into_iter()
-        .map(|(k, v)| allowed.iter().find(|a| **a == k).map(|a| (*a, v)).ok_or_else(|| format!("\"{k}\" can't be set here")))
-        .collect()
-}
-
 /// `template` is the container template; VMs take their disc from an option such as ide2.
 fn create_form(kind: &str, vmid: u32, options: Options, template: String, pool: String, start: bool) -> Res<Vec<(String, String)>> {
     let mut form = vec![("vmid".to_string(), vmid.to_string())];
@@ -117,7 +110,7 @@ fn check_object_id(what: &str, id: &str) -> Res<()> {
 
 fn save_form(what: &str, id: &str, create: bool, set: Options, delete: Vec<String>) -> Res<(Method, String, Form)> {
     let (base, allowed) = object(what)?;
-    let mut form = pick(set, allowed)?;
+    let mut form = pve::pick(set, allowed)?;
     if let Some(k) = delete.iter().find(|k| !allowed.contains(&k.as_str())) {
         return Err(format!("\"{k}\" can't be removed here"));
     }

@@ -98,8 +98,8 @@ impl Pve {
     }
 
     pub async fn call(&self, method: Method, path: &str, form: &[(&str, String)]) -> Res<Value> {
-        // No escapes, backslashes or control characters: nothing the URL parser could rewrite.
-        let plain = path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-_.:@!+~?=&".contains(&b));
+        // No backslashes, control characters or escapes, except a slash inside a name: nothing the URL parser could rewrite.
+        let plain = path.replace("%2F", "").bytes().all(|b| b.is_ascii_alphanumeric() || b"/-_.:@!+~?=&".contains(&b));
         if !path.starts_with('/') || path.contains("..") || path.contains("/./") || !plain {
             return Err("Invalid API path".into());
         }
@@ -209,6 +209,19 @@ pub fn check_id(s: &str) -> Res<()> {
     ok.then_some(()).ok_or_else(|| format!("Invalid name: {s}"))
 }
 
+/// Turns the UI's options into a form, refusing any that are not on the list.
+pub fn pick(set: std::collections::BTreeMap<String, String>, allowed: &[&'static str]) -> Res<Vec<(&'static str, String)>> {
+    set.into_iter()
+        .map(|(k, v)| allowed.iter().find(|a| **a == k).map(|a| (*a, v)).ok_or_else(|| format!("\"{k}\" can't be set here")))
+        .collect()
+}
+
+/// Security groups, IP sets and aliases.
+pub fn check_fw_name(s: &str) -> Res<()> {
+    (name_ok(s) && s.len() > 1 && s.as_bytes()[0].is_ascii_alphabetic()).then_some(())
+        .ok_or_else(|| "Names start with a letter and use at least 2 letters, digits, - or _".into())
+}
+
 /// Pools can be nested, as in a/b.
 pub fn check_pool(s: &str) -> Res<()> {
     s.split('/').try_for_each(check_id)
@@ -244,12 +257,23 @@ pub fn check_get(path: &str) -> Res<()> {
     let ok = match seg.as_slice() {
         ["cluster", "resources" | "tasks" | "status" | "nextid" | "backup" | "replication"] => true,
         ["cluster", "ha", "status", "current"] | ["cluster", "ha", "resources" | "rules"] | ["cluster", "mapping", "usb" | "pci"] | ["pools"] => true,
+        ["cluster", "firewall", rest @ ..] => match rest {
+            ["rules" | "options" | "aliases" | "ipset" | "groups" | "macros" | "refs"] => true,
+            ["ipset" | "groups", name] => check_fw_name(name).is_ok(),
+            _ => false,
+        },
         // What this token itself may do; the query names an ACL path.
         ["access", "permissions"] => return query.strip_prefix("path=/").is_some_and(|p| p.split('/').all(|s| check_id(s).is_ok()))
             .then_some(()).ok_or_else(|| "Invalid permission path".into()),
         ["nodes", n, rest @ ..] if name_ok(n) => match rest {
             ["status" | "services" | "network" | "journal" | "tasks" | "rrddata" | "storage" | "aplinfo" | "replication"] => true,
             ["apt", "update"] | ["disks", "list"] | ["vzdump", "defaults"] => true,
+            ["firewall", "rules" | "options" | "log"] => true,
+            ["qemu" | "lxc", id, "firewall", what @ ..] if id.parse::<u32>().is_ok() => match what {
+                ["rules" | "options" | "aliases" | "ipset" | "refs" | "log"] => true,
+                ["ipset", name] => check_fw_name(name).is_ok(),
+                _ => false,
+            },
             ["storage", s, "content"] => check_id(s).is_ok(),
             ["tasks", t, "status" | "log"] => check_upid(t).is_ok(),
             ["qemu" | "lxc", id, what @ ..] if id.parse::<u32>().is_ok() => {
@@ -274,13 +298,13 @@ pub fn check_option(k: &str) -> Res<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tokio::io::AsyncWriteExt;
 
     /// One-response TLS server. Returns address, fingerprint and the requests it saw.
-    async fn server(status: &'static str, body: &'static str) -> (String, String, Arc<Mutex<Vec<String>>>) {
+    pub async fn server(status: &'static str, body: &'static str) -> (String, String, Arc<Mutex<Vec<String>>>) {
         let ck = rcgen::generate_simple_self_signed(vec!["other.example".into()]).unwrap();
         let der = ck.cert.der().clone();
         let fp = tls::fingerprint(&der);
@@ -383,7 +407,7 @@ mod tests {
 
     #[test]
     fn reads_are_limited_to_what_the_ui_uses() {
-        for ok in ["/nodes/n1/network?type=any_bridge", "/cluster/ha/rules", "/cluster/mapping/usb", "/cluster/replication", "/nodes/n1/aplinfo", "/pools", "/nodes/n1/storage?format=1", "/nodes/n1/qemu/100/feature?feature=copy&snapname=a-1", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
+        for ok in ["/nodes/n1/network?type=any_bridge", "/cluster/ha/rules", "/cluster/firewall/groups/web", "/nodes/n1/firewall/log?since=1&limit=5000", "/nodes/n1/qemu/100/firewall/ipset/lan", "/cluster/mapping/usb", "/cluster/replication", "/nodes/n1/aplinfo", "/pools", "/nodes/n1/storage?format=1", "/nodes/n1/qemu/100/feature?feature=copy&snapname=a-1", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
             "/nodes/n1/storage/local-lvm/content?content=backup&vmid=1", "/nodes/n1/tasks/UPID:n1:01:02:03:vzdump:100:u@pve!t:/log?start=0&limit=5000"] {
             assert!(check_get(ok).is_ok(), "{ok}");
         }

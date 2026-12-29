@@ -5,6 +5,7 @@ import { AddCluster, Confirm, Palette, type Command } from "./Dialogs";
 import { HaGuest, Ha, Jobs, Replication } from "./Cluster";
 import { CreateGuest } from "./Create";
 import { Dock } from "./Dock";
+import { Firewall } from "./Firewall";
 import { UploadBar, type Uploading } from "./Files";
 import { BackupNow, cantDelete, DeleteGuest } from "./GuestDialogs";
 import { Menu, menuAt, type At, type Item } from "./Menu";
@@ -18,7 +19,7 @@ import { Disks, Guests, Journal, Network, NodeSummary, Overview, Services, Stora
 
 function Poller(p: { c: Cluster; onState: (id: string, s: State) => void; refresh: number }) { useCluster(p.c, p.onState, p.refresh); return null; }
 
-const TABS: Record<string, string[]> = { fleet: ["Overview", "Guests", "Tasks"], cluster: ["Overview", "Guests", "Tasks", "Backup jobs", "Replication", "HA"], node: ["Summary", "Shell", "Guests", "Services", "Updates", "Disks", "Network", "System log", "Tasks"], storage: ["Contents"], guest: ["Summary", "Console", "Config", "Restore points", "Clone", "Migrate", "Replication", "Tasks"], template: ["Summary", "Config", "Restore points", "Clone", "Tasks"] };
+const TABS: Record<string, string[]> = { fleet: ["Overview", "Guests", "Tasks"], cluster: ["Overview", "Guests", "Tasks", "Backup jobs", "Replication", "HA", "Firewall"], node: ["Summary", "Shell", "Guests", "Services", "Updates", "Disks", "Network", "Firewall", "System log", "Tasks"], storage: ["Contents"], guest: ["Summary", "Console", "Config", "Restore points", "Clone", "Migrate", "Replication", "Firewall", "Tasks"], template: ["Summary", "Config", "Restore points", "Clone", "Tasks"] };
 const isConsole = (t: string) => t === "Console" || t === "Shell";
 
 export default function App() {
@@ -122,7 +123,7 @@ export default function App() {
     return [{ label: "Open", run: () => go(k) }, ...(running(x) ? [{ label: "Console", run: () => openConsole(x) }] : []), null,
       ...(x.template ? [] : [...[...actions(x), ...moreActions(x)].map((a) => ({ label: `${a[0].toUpperCase()}${a.slice(1)}${["start", "resume", "pause"].includes(a) ? "" : "…"}`, danger: a === "stop" || a === "reset", run: () => power(run, x, a) })), null]),
       { label: "Back up now…", disabled: storesOf(x).length ? undefined : `No storage on ${x.node} accepts backups`, run: () => setAsk({ what: "backup", r: x }) },
-      ...tabsFor(TABS[x.template ? "template" : "guest"].filter((t) => ["Config", "Restore points", "Clone", "Migrate"].includes(t))),
+      ...tabsFor(TABS[x.template ? "template" : "guest"].filter((t) => ["Config", "Restore points", "Clone", "Migrate", "Firewall"].includes(t))),
       ...(x.template ? [] : [...(all.filter((n) => n.type === "node" && n.cluster === x.cluster).length > 1 ? [{ label: "High availability…", run: () => setAsk({ what: "ha", r: x }) }] : []),
         { label: "Convert to template…", disabled: no || undefined, run: () => run("convert to template", x, () => invoke("guest_template", { cluster: x.cluster, node: x.node, kind: x.type, vmid: x.vmid }), "A template can't be started, only cloned, and it can't be turned back into a normal guest. Any snapshots must be deleted first.") }]), null,
       { label: no ? `Delete (${no.toLowerCase()})` : "Delete…", danger: true, disabled: no || undefined, run: () => setAsk({ what: "delete", r: x }) }];
@@ -133,6 +134,7 @@ export default function App() {
     if (!r) switch (tab) {
       case "Overview": return <Overview clusters={scope} states={states} open={open} openLog={openLog} />;
       case "Tasks": return <Table<Task> rows={tasks} cols={taskCols(name)} id={(t) => t.cluster + t.upid} empty="No recent tasks." onOpen={(t) => openLog({ ...t, title: `${t.type} ${t.id ?? ""} (${name(t.cluster)})` })} />;
+      case "Firewall": return <Firewall key={sel} c={sel} name={name(sel)} run={run} rev={rev} />;
       case "Backup jobs": return <Jobs c={sel} run={run} rev={rev} />;
       case "Replication": return <Replication c={sel} run={run} rev={rev} />;
       default: return <Ha c={sel} run={run} rev={rev} />;
@@ -141,6 +143,7 @@ export default function App() {
       case "Summary": return r.type === "node" ? <NodeSummary r={r} /> : <Summary r={r} run={run} rev={rev} edit={() => go(sel, "Config")} />;
       case "Contents": return <Storage r={r} run={run} rev={rev} upload={upload} busy={!!up} />;
       case "Replication": return <Replication c={r.cluster} vmid={r.vmid} run={run} rev={rev} />;
+      case "Firewall": return <Firewall key={sel} c={r.cluster} name="" r={r} run={run} rev={rev} />;
       case "Services": return <Services r={r} run={run} rev={rev} />;
       case "Updates": return <Updates r={r} />;
       case "Disks": return <Disks r={r} />;

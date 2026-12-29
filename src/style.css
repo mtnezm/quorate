@@ -33,3 +33,5 @@ fieldset{border:0;margin:0;padding:0;display:grid;gap:12px;min-width:0}
 dialog.wide{width:min(760px,94vw)}dialog .form,dialog .stack{max-width:none}.stack h3{margin:6px 0 -4px}.stack .flags{margin:0}.scroll{max-height:52vh;overflow:auto}.uploading{display:flex;align-items:center;gap:14px;padding:7px 16px;border-bottom:1px solid var(--line)}.uploading progress{flex:1;accent-color:var(--acc)}
 .picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 12px;max-height:180px;overflow:auto;padding:8px 10px;border:1px solid var(--line);border-radius:6px}.picker input[type=number]{width:64px;padding:2px 6px;margin-left:8px}.keep{grid-template-columns:repeat(6,1fr)!important}.inline h3{margin:6px 0}
 .form .ipcfg{margin:12px 0}.form .keys{display:block;margin:12px 0}
+.verdict{font-weight:600}.verdict.good{color:var(--good)}.verdict.bad{color:var(--bad)}.pair>div{display:grid;gap:6px;align-content:start}
+.fwviews{margin:4px 16px 0}.stack.fwopts{max-width:1000px}

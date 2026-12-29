@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod console;
+mod firewall;
 mod manage;
 mod pve;
 mod tls;
@@ -64,11 +65,16 @@ impl App {
         if let Some(c) = clients.get(id) {
             return Ok(c.clone());
         }
-        let c = self.clusters.lock().await.iter().find(|c| c.id == id).cloned().ok_or("Unknown cluster")?;
-        let secret = keyring(c.id.clone(), |e| e.get_password()).await?;
-        let p = Pve::new(&c.url, &c.token_id, &secret, &c.trust)?;
+        let p = self.connect(id).await?;
         clients.insert(id.into(), p.clone());
         Ok(p)
+    }
+
+    /// A client that shares no open connection with the usual one.
+    async fn connect(&self, id: &str) -> Res<Pve> {
+        let c = self.clusters.lock().await.iter().find(|c| c.id == id).cloned().ok_or("Unknown cluster")?;
+        let secret = keyring(c.id.clone(), |e| e.get_password()).await?;
+        Pve::new(&c.url, &c.token_id, &secret, &c.trust)
     }
 }
 
@@ -405,7 +411,8 @@ fn main() {
             list_clusters, probe, add_cluster, remove_cluster, pve_get, guest_power, guest_migrate, snapshot,
             guest_config, guest_backup, guest_restore, guest_delete, volume_delete, volume_protect, guest_clone, service_restart, task_stop, console_open, console_send, console_close,
             manage::guest_create, manage::guest_template, manage::disk_grow, manage::disk_move, manage::object_save, manage::object_delete,
-            manage::job_run, manage::replication_run, manage::template_download, manage::url_download, manage::upload, manage::upload_cancel
+            manage::job_run, manage::replication_run, manage::template_download, manage::url_download, manage::upload, manage::upload_cancel,
+            firewall::fw_rule_save, firewall::fw_rule_move, firewall::fw_rule_delete, firewall::fw_options, firewall::fw_enable, firewall::fw_item_save, firewall::fw_item_delete
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Quorate");
