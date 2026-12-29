@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn reads_are_limited_to_what_the_ui_uses() {
-        for ok in ["/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
+        for ok in ["/nodes/n1/network?type=any_bridge", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
             "/nodes/n1/storage/local-lvm/content?content=backup&vmid=1", "/nodes/n1/tasks/UPID:n1:01:02:03:vzdump:100:u@pve!t:/log?start=0&limit=5000"] {
             assert!(check_get(ok).is_ok(), "{ok}");
         }

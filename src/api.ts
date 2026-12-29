@@ -7,7 +7,7 @@ export interface Resource {
   id: string; type: "qemu" | "lxc" | "node" | "storage" | string; cluster: string;
   node?: string; vmid?: number; name?: string; status?: string; template?: number; tags?: string; pool?: string;
   cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number;
-  storage?: string; plugintype?: string; content?: string; shared?: number;
+  storage?: string; plugintype?: string; content?: string; shared?: number; hastate?: string; lock?: string;
 }
 export interface Task { upid: string; cluster: string; node: string; type: string; id?: string; user: string; starttime: number; endtime?: number; status?: string }
 export interface Snapshot { name: string; description?: string; snaptime?: number; parent?: string; vmstate?: number }

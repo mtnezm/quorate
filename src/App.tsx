@@ -5,7 +5,7 @@ import { AddCluster, Confirm, Palette, type Command } from "./Dialogs";
 import { Dock } from "./Dock";
 import { BackupNow, cantDelete, DeleteGuest } from "./GuestDialogs";
 import { Menu, menuAt, type At, type Item } from "./Menu";
-import { actions, Backups, Clone, Config, Migrate, power, Snapshots, Summary } from "./Guest";
+import { actions, Clone, Config, Migrate, power, RestorePoints, Summary } from "./Guest";
 import { useCluster, type State } from "./hooks";
 import { Table } from "./Table";
 import { Tree } from "./Tree";
@@ -15,7 +15,7 @@ import { Disks, Guests, Ha, Jobs, Journal, Network, NodeSummary, Overview, Servi
 
 function Poller(p: { c: Cluster; onState: (id: string, s: State) => void; refresh: number }) { useCluster(p.c, p.onState, p.refresh); return null; }
 
-const TABS: Record<string, string[]> = { fleet: ["Overview", "Guests", "Tasks"], cluster: ["Overview", "Guests", "Tasks", "Backup jobs", "HA"], node: ["Summary", "Shell", "Guests", "Services", "Updates", "Disks", "Network", "System log", "Tasks"], storage: ["Contents"], guest: ["Summary", "Console", "Config", "Snapshots", "Backups", "Clone", "Migrate", "Tasks"], template: ["Summary", "Config", "Clone", "Backups", "Tasks"] };
+const TABS: Record<string, string[]> = { fleet: ["Overview", "Guests", "Tasks"], cluster: ["Overview", "Guests", "Tasks", "Backup jobs", "HA"], node: ["Summary", "Shell", "Guests", "Services", "Updates", "Disks", "Network", "System log", "Tasks"], storage: ["Contents"], guest: ["Summary", "Console", "Config", "Restore points", "Clone", "Migrate", "Tasks"], template: ["Summary", "Config", "Restore points", "Clone", "Tasks"] };
 const isConsole = (t: string) => t === "Console" || t === "Shell";
 
 export default function App() {
@@ -113,7 +113,7 @@ export default function App() {
     return [{ label: "Open", run: () => go(k) }, ...(running(x) ? [{ label: "Console", run: () => openConsole(x) }] : []), null,
       ...(x.template ? [] : [...actions(x).map((a) => ({ label: `${a[0].toUpperCase()}${a.slice(1)}${a === "start" || a === "resume" ? "" : "…"}`, danger: a === "stop" || a === "reset", run: () => power(run, x, a) })), null]),
       { label: "Back up now…", disabled: storesOf(x).length ? undefined : `No storage on ${x.node} accepts backups`, run: () => setAsk({ what: "backup", r: x }) },
-      ...tabsFor(TABS[x.template ? "template" : "guest"].filter((t) => ["Config", "Snapshots", "Backups", "Clone", "Migrate"].includes(t))), null,
+      ...tabsFor(TABS[x.template ? "template" : "guest"].filter((t) => ["Config", "Restore points", "Clone", "Migrate"].includes(t))), null,
       { label: no ? `Delete (${no.toLowerCase()})` : "Delete…", danger: true, disabled: no || undefined, run: () => setAsk({ what: "delete", r: x }) }];
   };
 
@@ -126,7 +126,7 @@ export default function App() {
       default: return <Ha c={sel} />;
     }
     switch (tab) {
-      case "Summary": return r.type === "node" ? <NodeSummary r={r} /> : <Summary r={r} />;
+      case "Summary": return r.type === "node" ? <NodeSummary r={r} /> : <Summary r={r} run={run} rev={rev} edit={() => go(sel, "Config")} />;
       case "Contents": return <Storage r={r} run={run} rev={rev} />;
       case "Services": return <Services r={r} run={run} rev={rev} />;
       case "Updates": return <Updates r={r} />;
@@ -135,8 +135,7 @@ export default function App() {
       case "System log": return <Journal r={r} />;
       case "Tasks": return <Tasks r={r} rev={rev} openLog={openLog} />;
       case "Config": return <Config r={r} run={run} rev={0} />;
-      case "Snapshots": return <Snapshots r={r} run={run} rev={rev} />;
-      case "Backups": return <Backups r={r} run={run} rev={rev} storages={storesOf(r).map((x) => x.storage!)} onBackup={() => setAsk({ what: "backup", r })} />;
+      case "Restore points": return <RestorePoints r={r} run={run} rev={rev} storages={storesOf(r).map((x) => x.storage!)} onBackup={() => setAsk({ what: "backup", r })} />;
       case "Clone": return <Clone r={r} run={run} />;
       case "Migrate": return <Migrate r={r} run={run} nodes={peers} />;
     }

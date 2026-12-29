@@ -69,5 +69,5 @@ export function Storage({ r, run, rev }: { r: Resource; run: Run; rev: number })
   const { data, error } = useApi<Volume[]>(r.cluster, `/nodes/${r.node}/storage/${r.storage}/content`, 60000, rev);
   return <><div className="pad"><Bar v={frac(r.disk, r.maxdisk)} text={`${pair(r.disk, r.maxdisk)} used`} /><p className="muted">{r.plugintype}{r.shared ? ", shared between nodes" : ""}. Holds {r.content?.split(",").join(", ")}.</p></div>
     {r.content?.split(",").includes("backup") && <Needs cluster={r.cluster} path={`/storage/${r.storage}`} priv="Datastore.AllocateSpace" why="Proxmox leaves backups out of this list." />}
-    {error && <p className="error pad">{error}</p>}{data ? <Volumes list={data} at={() => r} run={run} empty="Nothing to show here." /> : !error && <div className="empty">Loading…</div>}</>;
+    {error && <p className="error pad">{error}</p>}{data ? <Volumes list={data} at={r} run={run} empty="Nothing to show here." /> : !error && <div className="empty">Loading…</div>}</>;
 }

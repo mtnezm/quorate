@@ -9,9 +9,10 @@ Not affiliated with Proxmox Server Solutions GmbH.
 - **Tree of everything:** clusters, nodes, guests and storage, with a filter and a `Ctrl+K` palette.
 - **Overview:** what needs attention first: unreachable clusters, offline nodes, full storage, failed tasks.
 - **Consoles:** VM displays, container terminals and node shells. They stay connected while you work elsewhere, and close after 10 idle minutes (adjustable).
-- **Guests:** power, config editing with a diff before anything is sent, snapshots, clone, migrate, delete. Right-click for all actions.
+- **Guests:** power, stats, notes, a config editor (form or text) that shows the changes before sending them, clone, migrate, delete. Right-click for all actions.
 - Mouse side buttons or `Alt+←`/`Alt+→` go back and forward.
-- **Backups:** make (with the options of the web UI), restore (as a new guest or over the old one), protect and delete them.
+- **Restore points:** snapshots and backups in one list. Take and roll back snapshots;
+  make backups (with the options of the web UI), restore (as a new guest or over the old one), protect and delete them.
 - **Nodes:** graphs from the last hour to the last year, services, pending updates, disks, network and system log.
 - Backup jobs, HA status, storage contents and live task logs. Close to tray.
 

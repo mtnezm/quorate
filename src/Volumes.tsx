@@ -7,12 +7,12 @@ import { Needs, type Run } from "./ui";
 export const Everything = createContext<Resource[]>([]);
 export interface Volume { volid: string; content?: string; subtype?: string; vmid?: number; size?: number; ctime?: number; notes?: string; protected?: number }
 
-const short = (v: Volume) => v.volid.slice(v.volid.indexOf(":") + 1).replace(/^(backup|iso|vztmpl)\//, "");
+export const short = (v: Volume) => v.volid.slice(v.volid.indexOf(":") + 1).replace(/^(backup|iso|vztmpl)\//, "");
 /** Which kind of guest a backup holds. File names on NFS and local storage, paths on a Backup Server. */
 export const kindOf = (v: Volume): "qemu" | "lxc" | undefined =>
   v.subtype === "qemu" || v.subtype === "lxc" ? v.subtype : /vzdump-qemu-|backup\/vm\//.test(v.volid) ? "qemu" : /vzdump-(lxc|openvz)-|backup\/ct\//.test(v.volid) ? "lxc" : undefined;
 
-function Restore({ v, at, run, onClose }: { v: Volume; at: Resource; run: Run; onClose: () => void }) {
+export function Restore({ v, at, run, onClose }: { v: Volume; at: Resource; run: Run; onClose: () => void }) {
   const all = useContext(Everything), kind = kindOf(v)!;
   const here = all.filter((r) => r.cluster === at.cluster);
   const reach = new Set(here.filter((r) => r.type === "storage" && r.storage === at.storage).map((r) => r.node!));
@@ -44,16 +44,20 @@ function Restore({ v, at, run, onClose }: { v: Volume; at: Resource; run: Run; o
     {error && <p className="error">{error}</p>}<footer><button type="button" onClick={onClose}>Cancel</button><button className={replace ? "danger" : "primary"} disabled={!target || (kind === "lxc" && !disk)}>{replace ? "Replace…" : "Restore"}</button></footer></form></Modal>;
 }
 
-/** `at` is the storage each volume lives on. */
-export function Volumes({ list, at, run, withStorage, empty }: { list: Volume[]; at: (v: Volume) => Resource | undefined; run: Run; withStorage?: boolean; empty: string }) {
+/** `at` is the storage the file lives on. */
+export function VolumeActions({ v, at, run, onRestore }: { v: Volume; at: Resource; run: Run; onRestore: () => void }) {
+  const act = (label: string, cmd: string, extra: object, danger?: string) => run(label, { ...at, id: v.volid, type: "backup", name: short(v), vmid: v.vmid }, () => invoke(cmd, { cluster: at.cluster, node: at.node, storage: at.storage, volid: v.volid, ...extra }), danger);
+  return <span className="rowact">
+    {v.content === "backup" && kindOf(v) && <button onClick={onRestore}>Restore…</button>}
+    {v.content === "backup" && <button onClick={() => act(v.protected ? "unprotect" : "protect", "volume_protect", { on: !v.protected })}>{v.protected ? "Unprotect" : "Protect"}</button>}
+    {["backup", "iso", "vztmpl"].includes(v.content ?? "") && <button className="danger" disabled={!!v.protected} title={v.protected ? "Unprotect it first" : undefined} onClick={() => act("delete", "volume_delete", {}, "The file is deleted permanently.")}>Delete</button>}</span>;
+}
+
+/** Everything on one storage. */
+export function Volumes({ list, at, run, empty }: { list: Volume[]; at: Resource; run: Run; empty: string }) {
   const [restore, setRestore] = useState<Volume>();
-  const act = (label: string, v: Volume, cmd: string, extra: object, danger?: string) => { const s = at(v); if (s) run(label, { ...s, id: v.volid, type: "backup", name: short(v), vmid: v.vmid }, () => invoke(cmd, { cluster: s.cluster, node: s.node, storage: s.storage, volid: v.volid, ...extra }), danger); };
-  const cols: Col<Volume>[] = [{ name: "Created", value: (v) => -(v.ctime ?? 0), cell: (v) => when(v.ctime) }, ...(withStorage ? [{ name: "Storage", value: (v: Volume) => at(v)?.storage ?? "" }] : [{ name: "Kind", value: (v: Volume) => v.content ?? "" }, { name: "Guest", value: (v: Volume) => v.vmid ?? "" }]),
+  const cols: Col<Volume>[] = [{ name: "Created", value: (v) => -(v.ctime ?? 0), cell: (v) => when(v.ctime) }, { name: "Kind", value: (v) => v.content ?? "" }, { name: "Guest", value: (v) => v.vmid ?? "" },
     { name: "Name", value: short, cell: (v) => <>{short(v)}{!!v.protected && <span className="tag">protected</span>}{v.notes && <small>{v.notes}</small>}</> }, { name: "Size", value: (v) => v.size ?? 0, cell: (v) => bytes(v.size), right: true },
-    { name: "", value: () => 0, right: true, cell: (v) => <span className="rowact">
-      {v.content === "backup" && kindOf(v) && <button onClick={() => setRestore(v)}>Restore…</button>}
-      {v.content === "backup" && <button onClick={() => act(v.protected ? "unprotect" : "protect", v, "volume_protect", { on: !v.protected })}>{v.protected ? "Unprotect" : "Protect"}</button>}
-      {["backup", "iso", "vztmpl"].includes(v.content ?? "") && <button className="danger" disabled={!!v.protected} title={v.protected ? "Unprotect it first" : undefined} onClick={() => act("delete", v, "volume_delete", {}, "The file is deleted permanently.")}>Delete</button>}</span> }];
-  const s = restore && at(restore);
-  return <><Table rows={list} cols={cols} id={(v) => v.volid} empty={empty} />{restore && s && <Restore v={restore} at={s} run={run} onClose={() => setRestore(undefined)} />}</>;
+    { name: "", value: () => 0, right: true, cell: (v) => <VolumeActions v={v} at={at} run={run} onRestore={() => setRestore(v)} /> }];
+  return <><Table rows={list} cols={cols} id={(v) => v.volid} empty={empty} />{restore && <Restore v={restore} at={at} run={run} onClose={() => setRestore(undefined)} />}</>;
 }

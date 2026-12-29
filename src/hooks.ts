@@ -21,7 +21,7 @@ export function usePoll(fn: () => Promise<void>, ms: number, deps: unknown[]) {
 
 export interface State { resources: Resource[]; tasks: Task[]; error?: string; loaded: boolean }
 
-const TEXT = ["id", "type", "node", "name", "status", "tags", "pool", "storage", "plugintype", "content", "upid", "user"];
+const TEXT = ["id", "type", "node", "name", "status", "tags", "pool", "storage", "plugintype", "content", "hastate", "lock", "upid", "user"];
 /** Servers are not trusted to send the right types: one odd value must not break the whole window. */
 function clean<T>(list: unknown, cluster: string): T[] {
   if (!Array.isArray(list)) throw new Error("Unexpected answer from the server");

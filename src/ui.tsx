@@ -76,7 +76,7 @@ export function Charts({ r, path }: { r: Resource; path: string }) {
   const data = Array.isArray(raw) ? raw : [], c = { data };
   const wait = "Share of time that work was held up waiting for this. Some: at least one task waited. All: every task waited at once.";
   return <><div className="frames" role="group" aria-label="Time range">{FRAMES.map((f) => <button key={f} aria-pressed={f === frame} onClick={() => setFrame(f)}>{f}</button>)}</div>
-    {error && <p className="error">{error}</p>}{!raw && !error && <p className="muted">Loading…</p>}<div className="charts">
+    {error && <p className="error">{error}</p>}{!raw && !error && <p className="muted">Loading…</p>}{raw && !data.some((p) => p.cpu != null) && <p className="muted">Nothing was recorded in this period.</p>}<div className="charts">
     <Chart {...c} title="CPU" top={1} fmt={pct} note={`${r.maxcpu} CPUs`} series={[["used", (p) => p.cpu], ...(node ? [["I/O wait", (p) => p.iowait] as Series] : [])]} />
     {node && <Chart {...c} title="Load average" fmt={plain} note={`${r.maxcpu} CPUs`} series={[["load", (p) => p.loadavg]]} />}
     <Chart {...c} title="Memory" top={1} fmt={pct} note={`${bytes(r.mem)} / ${bytes(r.maxmem)}`} series={[["used", (p) => part(p.mem ?? p.memused, p.maxmem ?? p.memtotal)], ...(node ? [["ZFS cache", (p) => (p.arcsize ? part(p.arcsize, p.memtotal) : undefined)] as Series] : [])]} />

@@ -20,7 +20,7 @@ const tasks: any[] = [{ upid: "UPID:n1:0:0:0:vzdump:101:demo@pve:", node: "n1", 
 const start = (a: any, type: string) => { const upid = `UPID:${a.node}:0:0:${Date.now()}:${type}:${a.vmid}:demo@pve:`; tasks.unshift({ upid, node: a.node, type, id: String(a.vmid), user: "demo@pve", starttime: now(), endtime: now() + 2, status: "OK" }); return upid; };
 const snaps: any[] = [{ name: "pre-upgrade", description: "before 13.8", snaptime: now() - 90000 }, { name: "current" }];
 
-const config: Record<string, unknown> = { digest: "d1", cores: 4, memory: "8192", name: "demo", description: "first line\nsecond line", net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0", scsi0: "local-lvm:vm-disk-0,size=64G", unused0: "local-lvm:vm-disk-1", ostype: "l26" };
+const config: Record<string, unknown> = { digest: "d1", cores: 4, memory: "8192", name: "demo", description: "# Demo guest\n**Owner:** infra, see [wiki](https://wiki.example/demo)\n- first item\n<div align='center'><img src='https://tracker.example/x.png'><b>Helper</b> script</div>", net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0", scsi0: "local-lvm:vm-disk-0,size=64G", unused0: "local-lvm:vm-disk-1", ostype: "l26", cpu: "x86-64-v2-AES,flags=+aes", ide2: "none,media=cdrom", boot: "order=scsi0;ide2;net0", agent: "1", smbios1: "uuid=0000", scsihw: "virtio-scsi-single" };
 
 const sent = (a: unknown) => { (globalThis as any).sent = a; }; // for tests/ui.mjs
 const volumes: any[] = [{ volid: "local:backup/vzdump-qemu-100.vma.zst", content: "backup", subtype: "qemu", vmid: 100, size: 9e9, ctime: now() - 86400, notes: "gateway" }, { volid: "local:backup/vzdump-lxc-110.tar.zst", content: "backup", subtype: "lxc", vmid: 110, size: 4e8, ctime: now() - 90000, protected: 1 }, { volid: "local:iso/debian.iso", content: "iso", size: 7e8, ctime: now() - 9e6 }, { volid: "local:100/vm-100-disk-0.qcow2", content: "images", vmid: 100, size: 6e10 }];
@@ -65,11 +65,11 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
   if (p === "/cluster/backup") return [{ id: "j1", schedule: "02:30", all: 1, storage: "local", mode: "snapshot", "next-run": now() + 30000 }];
   if (p.endsWith("/services")) return [{ service: "pveproxy", name: "pveproxy", state: "running", desc: "PVE API Proxy Server", "unit-state": "enabled" }, { service: "chrony", name: "chrony", state: "dead", desc: "NTP client", "unit-state": "disabled" }];
   if (p.endsWith("/apt/update")) return [{ Package: "pve-manager", OldVersion: "9.3.1", Version: "9.3.2", Origin: "Proxmox", Title: "Proxmox Virtual Environment Management Tools" }];
-  if (p.endsWith("/network")) return [{ iface: "vmbr0", type: "bridge", active: 1, cidr: "198.51.100.2/24", gateway: "198.51.100.1", bridge_ports: "eno1" }];
+  if (/\/network(\?|$)/.test(p)) return [{ iface: "vmbr0", type: "bridge", active: 1, cidr: "198.51.100.2/24", gateway: "198.51.100.1", bridge_ports: "eno1" }];
   if (p.endsWith("/disks/list")) return [{ devpath: "/dev/nvme0n1", model: "Example SSD", type: "nvme", size: 1e12, used: "LVM", health: "PASSED", wearout: 97 }];
   if (p.includes("/journal")) return ["s=ab12;i=1", "Dec 29 10:00:00 n1 systemd[1]: older line", "Dec 29 10:00:01 n1 systemd[1]: newer line", "s=ab12;i=2"];
   if (p.includes("network-get-interfaces")) return { result: [{ name: "lo", "ip-addresses": [{ "ip-address": "127.0.0.1" }] }, { name: "eth0", "ip-addresses": [{ "ip-address": "198.51.100.20" }] }] };
-  if (p.includes("/storage/")) { const id = /vmid=(\d+)/.exec(p)?.[1]; return volumes.filter((v) => !id || String(v.vmid) === id); }
+  if (p.includes("/storage/")) { const id = /vmid=(\d+)/.exec(p)?.[1]; const c = /content=(\w+)/.exec(p)?.[1]; return volumes.filter((v) => (!c || v.content === c) && (!id || String(v.vmid) === id)); }
   if (/^\/nodes\/[^/]+\/status$/.test(p)) return { pveversion: "pve-manager/9.3.1", "current-kernel": { release: "7.0.2-pve" }, cpuinfo: { model: "Example CPU", sockets: 1, cores: 16 }, loadavg: ["0.42", "0.40", "0.38"], swap: { used: 0, total: 8 * G } };
   if (/\/tasks\?/.test(p)) return tasks;
   if (p.includes("/status")) return { status: "stopped", exitstatus: "OK" };
