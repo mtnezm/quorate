@@ -1,0 +1,127 @@
+# Build the AUR package from a release tag, test it, and publish it to the AUR.
+#
+# Runs when a v* tag is pushed. Run it by hand with an existing tag to retry, or
+# to publish a pkgrel bump: PKGBUILD comes from the branch the run is started on.
+#
+# Secret:    AUR_SSH_PRIVATE_KEY           SSH key registered on the AUR account
+# Variables: AUR_GIT_NAME, AUR_GIT_EMAIL   identity of the commits made by CI
+name: aur
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PKGNAME: quorate
+
+jobs:
+  # Runs third-party build code, so it never gets the AUR key.
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Prepare container
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed base-devel git namcap pacman-contrib >/dev/null
+          useradd -m builder
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check versions
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^pkgver=//p' packaging/aur/PKGBUILD)
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$ver" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME, but PKGBUILD has $ver"; exit 1
+          fi
+          grep -qx "version = \"$ver\"" src-tauri/Cargo.toml
+          grep -q "\"version\": \"$ver\"" src-tauri/tauri.conf.json
+
+      - name: Build and test
+        run: |
+          set -euo pipefail
+          install -d -o builder /pkg
+          install -o builder -m644 packaging/aur/{PKGBUILD,LICENSE} /pkg
+          cd /pkg
+          su builder -c 'updpkgsums && makepkg --printsrcinfo > .SRCINFO'
+          deps=$(sed -n 's/^\t\(make\)\?depends = //p' .SRCINFO)
+          pacman -S --noconfirm --needed $deps >/dev/null
+          su builder -c 'makepkg -f --noconfirm'
+
+      - name: Lint and install test
+        run: |
+          set -euo pipefail
+          cd /pkg
+          namcap PKGBUILD || true
+          namcap "$PKGNAME"-*.pkg.tar.zst || true
+          pacman -U --noconfirm "$PKGNAME"-*.pkg.tar.zst >/dev/null
+          if ldd /usr/bin/quorate | grep 'not found'; then exit 1; fi
+          test -f /usr/share/applications/quorate.desktop
+          # The tray library is loaded with dlopen, so ldd does not see it.
+          test -e /usr/lib/libayatana-appindicator3.so.1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aur
+          include-hidden-files: true
+          path: |
+            /pkg/PKGBUILD
+            /pkg/.SRCINFO
+            /pkg/LICENSE
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      # Pinned; matches the fingerprint published on https://aur.archlinux.org
+      # (SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4).
+      AUR_HOST_KEY: "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN"
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: aur
+          path: pkg
+
+      - name: Publish to AUR
+        env:
+          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_GIT_NAME: ${{ vars.AUR_GIT_NAME }}
+          AUR_GIT_EMAIL: ${{ vars.AUR_GIT_EMAIL }}
+        run: |
+          set -euo pipefail
+          if [[ -z $AUR_KEY ]]; then
+            echo "::warning::AUR_SSH_PRIVATE_KEY is not set: built and tested, but not published"
+            exit 0
+          fi
+          ssh_dir="$RUNNER_TEMP/aur-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          install -dm700 "$ssh_dir"
+          (umask 077; printf '%s\n' "$AUR_KEY" > "$ssh_dir/key")
+          echo "$AUR_HOST_KEY" > "$ssh_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts"
+
+          git clone -q "ssh://aur@aur.archlinux.org/${PKGNAME}.git" aur
+          cp pkg/PKGBUILD pkg/.SRCINFO pkg/LICENSE aur/
+          cd aur
+          git checkout -q -B master
+          git add PKGBUILD .SRCINFO LICENSE
+          if git diff --cached --quiet; then echo "AUR already up to date"; exit 0; fi
+          ver=$(sed -n 's/^\tpkgver = //p' .SRCINFO)-$(sed -n 's/^\tpkgrel = //p' .SRCINFO)
+          git -c user.name="$AUR_GIT_NAME" -c user.email="$AUR_GIT_EMAIL" commit -q -m "Update to ${ver}"
+          git push -q origin master
+          echo "published ${ver}"

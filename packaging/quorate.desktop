@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Quorate
+Comment=Manage Proxmox VE clusters
+Exec=quorate
+Icon=quorate
+Terminal=false
+Categories=System;Network;

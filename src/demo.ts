@@ -1,0 +1,68 @@
+import type { Cluster, Resource, Session } from "./api";
+const G = 1024 ** 3, now = () => Math.floor(Date.now() / 1000);
+const clusters: Cluster[] = [
+  { id: "a", name: "lab", url: "https://lab.example:8006", token_id: "demo@pve!quorate", trust: { mode: "system" } },
+  { id: "b", name: "edge", url: "https://edge.example:8006", token_id: "demo@pve!quorate", trust: { mode: "system" } },
+  { id: "c", name: "offline", url: "https://down.example:8006", token_id: "demo@pve!quorate", trust: { mode: "system" } },
+];
+const vm = (vmid: number, name: string, node: string, type: string, status: string, tags = "") => ({
+  id: `${type}/${vmid}`, type, vmid, name, node, status, tags, maxcpu: 4, maxmem: 8 * G, maxdisk: 64 * G,
+  ...(status === "running" ? { cpu: (vmid % 9) / 10, mem: (1 + (vmid % 7)) * G, uptime: vmid * 7919 } : {}),
+});
+const res: Record<string, any[]> = {
+  a: [vm(100, "gateway", "n1", "qemu", "running", "infra;prod"), vm(101, "database", "n1", "qemu", "running", "prod"), vm(102, "build-runner", "n2", "qemu", "stopped"), vm(110, "dns", "n2", "lxc", "running", "infra"), { ...vm(900, "debian-template", "n1", "qemu", "stopped"), template: 1 }],
+  b: [vm(100, "camera-nvr", "edge1", "qemu", "running"), vm(103, "mqtt", "edge1", "lxc", "stopped")],
+};
+for (const [c, ns] of [["a", ["n1", "n2"]], ["b", ["edge1"]]] as const) for (const n of ns) res[c].push(
+  { id: `node/${n}`, type: "node", node: n, status: "online", cpu: 0.23, maxcpu: 32, mem: 70 * G, maxmem: 128 * G, disk: 20 * G, maxdisk: 100 * G, uptime: 4e6 },
+  { id: `storage/${n}/local`, type: "storage", node: n, storage: "local", status: "available", plugintype: "dir", content: "iso,backup", disk: 91 * G, maxdisk: 100 * G });
+const tasks: any[] = [{ upid: "UPID:n1:0:0:0:vzdump:101:demo@pve:", node: "n1", type: "vzdump", id: "101", user: "root@pam", starttime: now() - 4000, endtime: now() - 3700, status: "job errors" }];
+const start = (a: any, type: string) => { const upid = `UPID:${a.node}:0:0:${Date.now()}:${type}:${a.vmid}:demo@pve:`; tasks.unshift({ upid, node: a.node, type, id: String(a.vmid), user: "demo@pve", starttime: now(), endtime: now() + 2, status: "OK" }); return upid; };
+const snaps: any[] = [{ name: "pre-upgrade", description: "before 13.8", snaptime: now() - 90000 }, { name: "current" }];
+
+const config: Record<string, unknown> = { digest: "d1", cores: 4, memory: "8192", name: "demo", description: "first line\nsecond line", net0: "virtio=BC:24:11:00:00:01,bridge=vmbr0", scsi0: "local-lvm:vm-disk-0,size=64G", unused0: "local-lvm:vm-disk-1", ostype: "l26" };
+
+/** A pretend shell: echoes what you type. */
+export async function demoConsole(r: Resource, onData: (d: ArrayBuffer) => void): Promise<Session> {
+  if (r.type === "qemu") throw "The demo has no graphical console";
+  const out = (s: string) => onData(new TextEncoder().encode(s).buffer as ArrayBuffer);
+  setTimeout(() => out(`Welcome to ${r.name ?? r.node}\r\n$ `), 30);
+  return { send: (d) => { const s = new TextDecoder().decode(d), m = /^0:\d+:([^]*)$/.exec(s); if (m) out(m[1] === "\r" ? "\r\n$ " : m[1]); }, close: () => {} };
+}
+
+export async function demo(cmd: string, a: any): Promise<unknown> {
+  await new Promise((r) => setTimeout(r, 60));
+  if (cmd === "list_clusters") return clusters;
+  if (cmd === "probe") return { url: "https://" + a.url, trust: { mode: "name", value: "pve.example.org" } };
+  if (cmd === "guest_power") { const g = res[a.cluster].find((r) => r.vmid === a.vmid); g.status = a.action === "stop" || a.action === "shutdown" ? "stopped" : "running"; return start(a, "qm" + a.action); }
+  if (cmd === "guest_config") { (globalThis as any).sent = a; if (a.digest !== config.digest) throw "500: detected modified configuration"; Object.assign(config, a.set, { digest: String(Date.now()) }); for (const k of a.delete) delete config[k]; return null; }
+  if (cmd === "guest_backup") return start(a, "vzdump");
+  if (cmd === "guest_clone") return start(a, "qmclone");
+  if (cmd === "service_restart") return start({ ...a, vmid: a.service }, "srvrestart");
+  if (cmd === "guest_migrate") return start(a, "qmigrate");
+  if (cmd === "snapshot") { if (a.op === "create") snaps.unshift({ name: a.name, description: a.description, snaptime: now() }); if (a.op === "delete") snaps.splice(snaps.findIndex((s) => s.name === a.name), 1); return start(a, "qmsnapshot"); }
+  if (cmd !== "pve_get") throw "Not available in the demo";
+  if (a.cluster === "c") throw "Connection refused (os error 111)";
+  const p: string = a.path;
+  if (p === "/cluster/resources") return structuredClone(res[a.cluster]);
+  if (p === "/cluster/tasks") return a.cluster === "a" ? tasks.map((t) => (t.endtime > now() ? { ...t, endtime: undefined, status: undefined } : t)) : [];
+  if (p.includes("/rrddata")) return Array.from({ length: 60 }, (_, i) => ({ time: now() - (60 - i) * 60, cpu: 0.3 + 0.2 * Math.sin(i / 6), mem: (4 + Math.sin(i / 11)) * G, netin: 2e5 + 1e5 * Math.sin(i / 5), netout: 9e4 + 5e4 * Math.cos(i / 4), diskread: 5e4, diskwrite: 3e5 + 2e5 * Math.sin(i / 3), iowait: 0.02, maxmem: 8 * G }));
+  if (p.endsWith("/snapshot")) return snaps;
+  if (p.endsWith("/config")) return config;
+  if (p === "/cluster/status") return a.cluster === "a" ? [{ type: "cluster", quorate: 1, nodes: 2 }] : [];
+  if (p === "/cluster/ha/status/current") return a.cluster === "b" ? { unexpected: true } : [];
+  if (p === "/cluster/nextid") return "120";
+  if (p === "/cluster/backup") return [{ id: "j1", schedule: "02:30", all: 1, storage: "local", mode: "snapshot", "next-run": now() + 30000 }];
+  if (p.endsWith("/services")) return [{ service: "pveproxy", name: "pveproxy", state: "running", desc: "PVE API Proxy Server", "unit-state": "enabled" }, { service: "chrony", name: "chrony", state: "dead", desc: "NTP client", "unit-state": "disabled" }];
+  if (p.endsWith("/apt/update")) return [{ Package: "pve-manager", OldVersion: "9.3.1", Version: "9.3.2", Origin: "Proxmox", Title: "Proxmox Virtual Environment Management Tools" }];
+  if (p.endsWith("/network")) return [{ iface: "vmbr0", type: "bridge", active: 1, cidr: "198.51.100.2/24", gateway: "198.51.100.1", bridge_ports: "eno1" }];
+  if (p.endsWith("/disks/list")) return [{ devpath: "/dev/nvme0n1", model: "Example SSD", type: "nvme", size: 1e12, used: "LVM", health: "PASSED", wearout: 97 }];
+  if (p.includes("/journal")) return ["s=ab12;i=1", "Dec 29 10:00:00 n1 systemd[1]: older line", "Dec 29 10:00:01 n1 systemd[1]: newer line", "s=ab12;i=2"];
+  if (p.includes("network-get-interfaces")) return { result: [{ name: "lo", "ip-addresses": [{ "ip-address": "127.0.0.1" }] }, { name: "eth0", "ip-addresses": [{ "ip-address": "198.51.100.20" }] }] };
+  if (p.includes("/storage/")) return [{ volid: "local:backup/vzdump-qemu-100.vma.zst", content: "backup", vmid: 100, size: 9e9, ctime: now() - 86400 }];
+  if (/^\/nodes\/[^/]+\/status$/.test(p)) return { pveversion: "pve-manager/9.3.1", "current-kernel": { release: "7.0.2-pve" }, cpuinfo: { model: "Example CPU", sockets: 1, cores: 16 }, loadavg: ["0.42", "0.40", "0.38"], swap: { used: 0, total: 8 * G } };
+  if (/\/tasks\?/.test(p)) return tasks;
+  if (p.includes("/status")) return { status: "stopped", exitstatus: "OK" };
+  if (p.includes("/log")) return [{ n: 1, t: "starting task" }, { n: 2, t: "TASK OK" }];
+  return [];
+}

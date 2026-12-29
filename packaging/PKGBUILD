@@ -1,0 +1,27 @@
+# Local package: builds this checkout. An AUR version needs a published release as its source.
+pkgname=quorate-local
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Desktop client for Proxmox VE clusters"
+arch=(x86_64)
+license=(MIT)
+depends=(gcc-libs glibc gtk3 webkit2gtk-4.1 libayatana-appindicator dbus hicolor-icon-theme)
+optdepends=('org.freedesktop.secrets: storing API tokens (required to add clusters)')
+makedepends=(cargo npm)
+provides=(quorate)
+conflicts=(quorate)
+options=(!lto !debug)
+
+build() {
+  cd "$startdir/.."
+  npm ci --no-audit --no-fund
+  npm run tauri -- build --no-bundle -- --locked
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 src-tauri/target/release/quorate "$pkgdir/usr/bin/quorate"
+  install -Dm644 packaging/quorate.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 src-tauri/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/quorate.png"
+  install -Dm644 LICENSE THIRD-PARTY-LICENSES.txt -t "$pkgdir/usr/share/licenses/$pkgname"
+}

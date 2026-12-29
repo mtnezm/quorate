@@ -1,0 +1,4 @@
+[advisories]
+# zbus 4 is only listed in Cargo.lock, through an optional dependency of `keyring`
+# that is never compiled here. Check with: cargo tree --target all -i zbus@4.4.0
+ignore = ["RUSTSEC-2026-0724"]

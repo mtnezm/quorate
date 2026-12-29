@@ -1,0 +1,65 @@
+# Quorate
+
+Desktop client for Proxmox VE: several clusters in one window, nothing to install on the servers.
+Not affiliated with Proxmox Server Solutions GmbH.
+
+![Overview of three clusters, with sample data](docs/overview.png)
+
+
+- **Tree of everything:** clusters, nodes, guests and storage, with a filter and a `Ctrl+K` palette.
+- **Overview:** what needs attention first: unreachable clusters, offline nodes, full storage, failed tasks.
+- **Consoles:** VM displays, container terminals and node shells. They stay connected while you work elsewhere.
+- **Guests:** power, config editing with a diff before anything is sent, snapshots, backups, clone, migrate.
+- **Nodes:** services, pending updates, disks, network and system log.
+- Backup jobs, HA status, storage contents and live task logs. Close to tray.
+
+Not covered yet: creating or deleting guests, restoring backups, firewall, SDN, Ceph and user management.
+
+## Install
+Arch Linux: build it with `cd packaging && makepkg -si`. It is tested on Linux only, with Proxmox VE 9.3.
+
+## API token
+Read-only, run on a Proxmox node:
+
+    pveum user add quorate@pve
+    pveum acl modify / --users quorate@pve --roles PVEAuditor
+    pveum user token add quorate@pve desktop --privsep 0
+
+Then add `quorate@pve!desktop` in the app. Grant more only as you need it:
+
+| To use | Grant |
+|---|---|
+| Guest actions, config and consoles | `PVEVMAdmin` on `/vms` |
+| Backups and full clones | also `PVEDatastoreUser` on `/storage` |
+| Node shell, system log, services | a role with `Sys.Console`, `Sys.Syslog` and `Sys.Modify` on `/nodes` |
+
+Consoles need a recent Proxmox VE 9: older versions refuse API tokens there.
+The node shell asks for a login, because only `root@pam` itself gets a direct root shell.
+
+Tokens are kept in the system keyring. `~/.config/es.nullbyte.quorate/clusters.json` holds only addresses,
+token IDs and certificate trust.
+
+## Close to tray
+Closing the window keeps Quorate in the tray. Turn this off, or quit, from the tray icon's menu.
+Launching Quorate again also brings the window back. Without a tray, closing the window quits.
+GNOME needs the AppIndicator extension to show tray icons.
+
+## Certificates
+Quorate uses the system CAs. If a certificate is valid for a different name, it asks, then always requires that name.
+Self-signed certificates are pinned by SHA-256 fingerprint.
+
+## Development
+
+    npm install
+    npm run tauri dev       # the app
+    npm run dev             # UI with sample data at http://localhost:1420
+    cd src-tauri && cargo test
+    cd packaging && makepkg -si
+
+Regenerate `THIRD-PARTY-LICENSES.txt` with `python3 scripts/licenses.py` after changing dependencies.
+
+To release, set the version in `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `package.json` and
+`packaging/aur/PKGBUILD`, then push a `v*` tag. The `aur` workflow builds, tests and publishes the package.
+
+## License
+[MIT](LICENSE). Bundled libraries keep their own licenses: see [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

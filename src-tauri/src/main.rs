@@ -1,0 +1,294 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod console;
+mod pve;
+mod tls;
+mod tray;
+
+use pve::{Pve, Res};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf};
+use tauri::{ipc::{Channel, InvokeBody, InvokeResponseBody, Request}, Manager, State};
+use tokio::sync::Mutex;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Cluster {
+    id: String,
+    name: String,
+    url: String,
+    token_id: String,
+    trust: tls::Trust,
+}
+
+struct App {
+    file: PathBuf,
+    clusters: Mutex<Vec<Cluster>>,
+    clients: Mutex<HashMap<String, Pve>>,
+    consoles: console::Shared,
+}
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Keyring calls block, and may wait for the user to unlock it.
+async fn keyring<T: Send + 'static>(
+    id: String,
+    f: impl FnOnce(keyring::Entry) -> keyring::Result<T> + Send + 'static,
+) -> Res<T> {
+    tokio::task::spawn_blocking(move || keyring::Entry::new("quorate", &id).and_then(f))
+        .await
+        .map_err(text)?
+        .map_err(|e| format!("Keyring: {e}"))
+}
+
+impl App {
+    fn save(&self, list: &[Cluster]) -> Res<()> {
+        fs::create_dir_all(self.file.parent().unwrap()).map_err(text)?;
+        let tmp = self.file.with_extension("tmp");
+        let _ = fs::remove_file(&tmp); // the mode below only applies to a new file
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.open(&tmp).map_err(text)?;
+        std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(list).map_err(text)?).map_err(text)?;
+        fs::rename(tmp, &self.file).map_err(text)
+    }
+
+    async fn client(&self, id: &str) -> Res<Pve> {
+        let mut clients = self.clients.lock().await;
+        if let Some(c) = clients.get(id) {
+            return Ok(c.clone());
+        }
+        let c = self.clusters.lock().await.iter().find(|c| c.id == id).cloned().ok_or("Unknown cluster")?;
+        let secret = keyring(c.id.clone(), |e| e.get_password()).await?;
+        let p = Pve::new(&c.url, &c.token_id, &secret, &c.trust)?;
+        clients.insert(id.into(), p.clone());
+        Ok(p)
+    }
+}
+
+#[tauri::command]
+async fn list_clusters(app: State<'_, App>) -> Res<Vec<Cluster>> {
+    // The UI calls this once, when it loads. A reload orphans its consoles.
+    console::close_all(&app.consoles);
+    Ok(app.clusters.lock().await.clone())
+}
+
+#[tauri::command]
+async fn probe(url: String) -> Res<pve::Probe> {
+    pve::probe(&url).await
+}
+
+#[tauri::command]
+async fn add_cluster(app: State<'_, App>, name: String, url: String, token_id: String, secret: String, trust: tls::Trust) -> Res<Cluster> {
+    let (name, token_id, secret) = (name.trim(), token_id.trim(), secret.trim());
+    if name.is_empty() {
+        return Err("Name is required".into());
+    }
+    let taken = |list: &[Cluster]| list.iter().any(|c| c.name.eq_ignore_ascii_case(name));
+    if taken(&app.clusters.lock().await) {
+        return Err("There is already a cluster with that name".into());
+    }
+    if !token_id.contains('@') || !token_id.contains('!') {
+        return Err("Token ID must look like user@realm!name".into());
+    }
+    let url = pve::normalize_url(&url)?;
+    let client = Pve::new(&url, token_id, secret, &trust)?;
+    client.call(Method::GET, "/version", &[]).await?;
+
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(text)?.as_nanos();
+    let c = Cluster { id: format!("{nanos:x}"), name: name.into(), url, token_id: token_id.into(), trust };
+    let s = secret.to_string();
+    keyring(c.id.clone(), move |e| e.set_password(&s)).await?;
+    let mut list = app.clusters.lock().await;
+    let mut next = list.clone();
+    next.push(c.clone());
+    app.save(&next)?;
+    *list = next;
+    drop(list);
+    app.clients.lock().await.insert(c.id.clone(), client);
+    Ok(c)
+}
+
+#[tauri::command]
+async fn remove_cluster(app: State<'_, App>, id: String) -> Res<()> {
+    keyring(id.clone(), |e| match e.delete_credential() {
+        Err(keyring::Error::NoEntry) => Ok(()),
+        r => r,
+    })
+    .await?;
+    app.clients.lock().await.remove(&id);
+    let mut list = app.clusters.lock().await;
+    let next: Vec<_> = list.iter().filter(|c| c.id != id).cloned().collect();
+    app.save(&next)?;
+    *list = next;
+    Ok(())
+}
+
+/// Read-only access for the UI. Every change has its own validated command below.
+#[tauri::command]
+async fn pve_get(app: State<'_, App>, cluster: String, path: String) -> Res<Value> {
+    pve::check_get(&path)?;
+    app.client(&cluster).await?.call(Method::GET, &path, &[]).await
+}
+
+#[tauri::command]
+async fn guest_power(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, action: String) -> Res<Value> {
+    pve::check_action(&kind, &action)?;
+    let path = format!("{}/status/{action}", pve::guest_path(&node, &kind, vmid)?);
+    app.client(&cluster).await?.call(Method::POST, &path, &[]).await
+}
+
+#[tauri::command]
+async fn guest_migrate(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, target: String, running: bool, local_disks: bool) -> Res<Value> {
+    pve::node_path(&target)?;
+    let path = format!("{}/migrate", pve::guest_path(&node, &kind, vmid)?);
+    let mut form = vec![("target", target)];
+    if kind == "qemu" {
+        if running {
+            form.push(("online", "1".into()));
+        }
+        if local_disks {
+            form.push(("with-local-disks", "1".into()));
+        }
+    } else if running {
+        form.push(("restart", "1".into())); // containers cannot migrate live
+    }
+    app.client(&cluster).await?.call(Method::POST, &path, &form).await
+}
+
+#[tauri::command]
+async fn snapshot(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, op: String, name: String, description: Option<String>, vmstate: Option<bool>) -> Res<Value> {
+    pve::check_snapshot(&name)?;
+    let base = format!("{}/snapshot", pve::guest_path(&node, &kind, vmid)?);
+    let client = app.client(&cluster).await?;
+    match op.as_str() {
+        "create" => {
+            let mut form = vec![("snapname", name), ("description", description.unwrap_or_default())];
+            if kind == "qemu" && vmstate == Some(true) {
+                form.push(("vmstate", "1".into()));
+            }
+            client.call(Method::POST, &base, &form).await
+        }
+        "rollback" => client.call(Method::POST, &format!("{base}/{name}/rollback"), &[]).await,
+        "delete" => client.call(Method::DELETE, &format!("{base}/{name}"), &[]).await,
+        _ => Err("Unsupported snapshot operation".into()),
+    }
+}
+
+/// The digest makes Proxmox refuse the change if the config was edited in the meantime.
+#[tauri::command]
+async fn guest_config(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, digest: String, set: BTreeMap<String, String>, delete: Vec<String>) -> Res<Value> {
+    for k in set.keys().chain(&delete) {
+        pve::check_option(k)?;
+    }
+    let path = format!("{}/config", pve::guest_path(&node, &kind, vmid)?);
+    let mut form = vec![("digest", digest)];
+    form.extend(set.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    if !delete.is_empty() {
+        form.push(("delete", delete.join(",")));
+    }
+    app.client(&cluster).await?.call(Method::PUT, &path, &form).await
+}
+
+/// `remove` defaults to on in Proxmox, which would prune older backups of the guest.
+fn backup_form(vmid: u32, storage: String, mode: String) -> [(&'static str, String); 5] {
+    [("vmid", vmid.to_string()), ("storage", storage), ("mode", mode), ("compress", "zstd".into()), ("remove", "0".into())]
+}
+
+#[tauri::command]
+async fn guest_backup(app: State<'_, App>, cluster: String, node: String, vmid: u32, storage: String, mode: String) -> Res<Value> {
+    pve::check_id(&storage)?;
+    if !matches!(mode.as_str(), "snapshot" | "suspend" | "stop") {
+        return Err("Unsupported backup mode".into());
+    }
+    let form = backup_form(vmid, storage, mode);
+    app.client(&cluster).await?.call(Method::POST, &format!("{}/vzdump", pve::node_path(&node)?), &form).await
+}
+
+#[tauri::command]
+async fn guest_clone(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, newid: u32, name: String, full: bool) -> Res<Value> {
+    let path = format!("{}/clone", pve::guest_path(&node, &kind, vmid)?);
+    let mut form = vec![("newid", newid.to_string()), ("full", u8::from(full).to_string())];
+    if !name.is_empty() {
+        form.push((if kind == "lxc" { "hostname" } else { "name" }, name));
+    }
+    app.client(&cluster).await?.call(Method::POST, &path, &form).await
+}
+
+#[tauri::command]
+async fn service_restart(app: State<'_, App>, cluster: String, node: String, service: String) -> Res<Value> {
+    pve::check_id(&service)?;
+    app.client(&cluster).await?.call(Method::POST, &format!("{}/services/{service}/restart", pve::node_path(&node)?), &[]).await
+}
+
+#[tauri::command]
+async fn task_stop(app: State<'_, App>, cluster: String, node: String, upid: String) -> Res<Value> {
+    pve::check_upid(&upid)?;
+    app.client(&cluster).await?.call(Method::DELETE, &format!("{}/tasks/{upid}", pve::node_path(&node)?), &[]).await
+}
+
+/// `kind` is "node" for a host shell, otherwise a guest type.
+#[tauri::command]
+async fn console_open(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: Option<u32>, channel: Channel<InvokeResponseBody>) -> Res<console::Opened> {
+    let path = match kind.as_str() {
+        "node" => pve::node_path(&node)?,
+        _ => pve::guest_path(&node, &kind, vmid.ok_or("Missing guest ID")?)?,
+    };
+    let client = app.client(&cluster).await?;
+    console::open(app.consoles.clone(), client, path, kind == "qemu", move |e| {
+        channel.send(match e {
+            console::Event::Data(b) => InvokeResponseBody::Raw(b),
+            console::Event::Closed(why) => InvokeResponseBody::Json(serde_json::json!({ "closed": why }).to_string()),
+        }).is_ok()
+    }).await
+}
+
+#[tauri::command]
+async fn console_send(app: State<'_, App>, request: Request<'_>) -> Res<()> {
+    let id = request.headers().get("console-id").and_then(|v| v.to_str().ok()?.parse().ok()).ok_or("Missing console ID")?;
+    let InvokeBody::Raw(data) = request.body() else { return Err("Expected binary data".into()) };
+    console::send(&app.consoles, id, data.clone()).await
+}
+
+#[tauri::command]
+async fn console_close(app: State<'_, App>, id: u32) -> Res<()> {
+    console::close(&app.consoles, id);
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        // Must be the first plugin. Launching again brings back a hidden window.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show(app)))
+        .on_window_event(tray::on_window_event)
+        .setup(|app| {
+            let file = app.path().app_config_dir()?.join("clusters.json");
+            // A damaged file must stop startup rather than be overwritten later.
+            let clusters = match fs::read(&file) {
+                Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", file.display()))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+                Err(e) => return Err(e.into()),
+            };
+            app.manage(App { file, clusters: Mutex::new(clusters), clients: Mutex::default(), consoles: Default::default() });
+            tray::setup(app.handle())?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_clusters, probe, add_cluster, remove_cluster, pve_get, guest_power, guest_migrate, snapshot,
+            guest_config, guest_backup, guest_clone, service_restart, task_stop, console_open, console_send, console_close
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to start Quorate");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_backup_never_prunes_older_ones() {
+        assert!(super::backup_form(100, "s".into(), "snapshot".into()).contains(&("remove", "0".into())));
+    }
+}
