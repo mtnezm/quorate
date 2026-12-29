@@ -61,7 +61,8 @@ export function Summary({ r, run, rev, edit }: { r: Resource; run: Run; rev: num
 export const enc = (v: unknown) => String(v).replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
 export const dec = (v: string) => v.replace(/\\([\\n])/g, (_, c) => (c === "n" ? "\n" : "\\"));
 const HIDDEN = ["digest", "lock", "parent", "snaptime", "meta", "vmstate", "runningmachine", "runningcpu"];
-export const toText = (c: Record<string, unknown>) => Object.entries(c).filter(([k, v]) => !HIDDEN.includes(k) && typeof v !== "object").sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([k, v]) => `${k}: ${enc(v)}`).join("\n");
+// Proxmox can store an option with nothing in it, such as "tags:". That is the same as not set.
+export const toText = (c: Record<string, unknown>) => Object.entries(c).filter(([k, v]) => !HIDDEN.includes(k) && typeof v !== "object" && String(v).trim() !== "").sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([k, v]) => `${k}: ${enc(v)}`).join("\n");
 export function parse(text: string): Map<string, string> {
   const out = new Map<string, string>();
   text.split("\n").forEach((l, i) => {
