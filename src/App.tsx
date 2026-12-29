@@ -20,7 +20,7 @@ const isConsole = (t: string) => t === "Console" || t === "Shell";
 
 export default function App() {
   const [clusters, setClusters] = useState<Cluster[]>(), [states, setStates] = useState<Record<string, State>>({});
-  const [sel, setSel] = useState(""), [tabs, setTabs] = useState<Record<string, string>>({}), [sessions, setSessions] = useState<string[]>([]);
+  const [sel, setSel] = useState(""), [tabs, setTabs] = useState<Record<string, string | undefined>>({}), [sessions, setSessions] = useState<string[]>([]);
   const [filter, setFilter] = useState(""), [log, setLog] = useState<LogRef>(), [rev, setRev] = useState(0), [error, setError] = useState("");
   const [modal, setModal] = useState<"add" | "palette">(), [confirm, setConfirm] = useState<{ title: string; text: string; ok: string; onOk: () => void }>();
   const [logOpen, setLogOpen] = useSaved("log-open", true), [menu, setMenu] = useState<{ at: At; k: string }>(), [ask, setAsk] = useState<{ what: "backup" | "delete"; r: Resource }>();
@@ -40,7 +40,8 @@ export default function App() {
     const f = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (overlay || el.closest?.(".console")) return; // the console gets every key
-      if (e.ctrlKey && e.key.toLowerCase() === "k") { e.preventDefault(); setModal("palette"); }
+      if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); if (!document.querySelector("dialog[open]")) history.go(e.key === "ArrowLeft" ? -1 : 1); }
+      else if (e.ctrlKey && e.key.toLowerCase() === "k") { e.preventDefault(); setModal("palette"); }
       else if ((e.ctrlKey && e.key.toLowerCase() === "f") || (e.key === "/" && !el.matches?.("input, textarea, select"))) { e.preventDefault(); search.current?.focus(); }
     };
     addEventListener("keydown", f); return () => removeEventListener("keydown", f);
@@ -51,11 +52,24 @@ export default function App() {
   const byKey = useMemo(() => new Map(all.map((r) => [key(r), r])), [all]);
   const cluster = clusters?.find((c) => c.id === sel), r = byKey.get(sel);
   const type = cluster ? "cluster" : r ? (r.template ? "template" : isGuest(r) ? "guest" : r.type) : "fleet";
-  const list = TABS[type] ?? TABS.fleet, tab = list.includes(tabs[sel]) ? tabs[sel] : list[0];
+  const list = TABS[type] ?? TABS.fleet, tab = list.find((t) => t === tabs[sel]) ?? list[0];
   const scope = useMemo(() => (clusters ?? []).filter((c) => !cluster || c === cluster), [clusters, cluster]);
 
   const go = useCallback((k: string, t?: string) => { setSel(k); if (t) setTabs((p) => ({ ...p, [k]: t })); if (t && isConsole(t)) setSessions((s) => (s.includes(k) ? s : [...s, k])); }, []);
   const open = useCallback((k: string) => go(k), [go]);
+  // Every place visited is a history entry. The web view maps the mouse's side buttons to back and forward.
+  const chosen = tabs[sel];
+  useEffect(() => {
+    const at = history.state as { k: string; t?: string } | null;
+    if (at?.k !== sel || at.t !== chosen) history[at ? "pushState" : "replaceState"]({ k: sel, t: chosen }, "");
+  }, [sel, chosen]);
+  useEffect(() => {
+    const pop = (e: PopStateEvent) => { if (!e.state) return; const { k, t } = e.state; setMenu(undefined); setSel(k); setTabs((p) => ({ ...p, [k]: t })); };
+    // Not from under an open dialog.
+    const side = (e: globalThis.MouseEvent) => { if (e.button > 2 && document.querySelector("dialog[open]")) e.preventDefault(); };
+    addEventListener("popstate", pop); addEventListener("mouseup", side);
+    return () => { removeEventListener("popstate", pop); removeEventListener("mouseup", side); };
+  }, []);
   const openConsole = useCallback((x: Resource) => go(key(x), x.type === "node" ? "Shell" : "Console"), [go]);
   const disconnect = (k: string) => { setSessions((s) => s.filter((x) => x !== k)); setTabs((p) => ({ ...p, [k]: "Summary" })); };
 
