@@ -295,13 +295,46 @@ async fn volume_protect(app: State<'_, App>, cluster: String, node: String, stor
     app.client(&cluster).await?.call(Method::PUT, &volume_path(&node, &storage, &volid)?, &[("protected", u8::from(on).to_string())]).await
 }
 
-#[tauri::command]
-async fn guest_clone(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, newid: u32, name: String, full: bool) -> Res<Value> {
-    let path = format!("{}/clone", pve::guest_path(&node, &kind, vmid)?);
-    let mut form = vec![("newid", newid.to_string()), ("full", u8::from(full).to_string())];
-    if !name.is_empty() {
-        form.push((if kind == "lxc" { "hostname" } else { "name" }, name));
+#[derive(Deserialize)]
+struct CloneTo {
+    newid: u32,
+    name: String,
+    full: bool,
+    target: String,
+    pool: String,
+    storage: String,
+    format: String,
+    snapshot: String,
+}
+
+/// Empty options are left out, so Proxmox picks what it normally would.
+fn clone_form(kind: &str, c: CloneTo) -> Res<Vec<(&'static str, String)>> {
+    let mut form = vec![("newid", c.newid.to_string()), ("full", u8::from(c.full).to_string())];
+    let mut add = |key, v: String, check: &dyn Fn(&str) -> Res<()>| -> Res<()> {
+        if !v.is_empty() {
+            check(&v)?;
+            form.push((key, v));
+        }
+        Ok(())
+    };
+    add(if kind == "lxc" { "hostname" } else { "name" }, c.name, &|_| Ok(()))?;
+    add("target", c.target, &|v| pve::node_path(v).map(|_| ()))?;
+    add("pool", c.pool, &|v| v.split('/').try_for_each(pve::check_id))?; // pools can be nested
+    add("snapname", c.snapshot, &pve::check_snapshot)?;
+    // Proxmox refuses these for linked clones.
+    if c.full {
+        add("storage", c.storage, &pve::check_id)?;
+        if kind == "qemu" {
+            add("format", c.format, &|v| matches!(v, "raw" | "qcow2" | "vmdk").then_some(()).ok_or_else(|| "Unsupported disk format".into()))?;
+        }
     }
+    Ok(form)
+}
+
+#[tauri::command]
+async fn guest_clone(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, options: CloneTo) -> Res<Value> {
+    let path = format!("{}/clone", pve::guest_path(&node, &kind, vmid)?);
+    let form = clone_form(&kind, options)?;
     app.client(&cluster).await?.call(Method::POST, &path, &form).await
 }
 
@@ -397,5 +430,15 @@ mod tests {
         assert!(has(&over, "force") && !has(&over, "unique") && has(&over, "restore"));
         assert!(f("lxc", "", false).is_err(), "Proxmox would silently use the storage called local");
         assert!(super::volume_path("n1", "other", "nfs:backup/x").is_err());
+    }
+
+    #[test]
+    fn clone_sends_only_what_applies() {
+        let c = |kind, full, pool: &str| super::clone_form(kind, super::CloneTo { newid: 103, name: "".into(), full, target: "n2".into(), pool: pool.into(), storage: "nas".into(), format: "raw".into(), snapshot: "".into() });
+        let full = [("newid", "103"), ("full", "1"), ("target", "n2"), ("pool", "a/b"), ("storage", "nas"), ("format", "raw")].map(|(k, v)| (k, v.to_string()));
+        assert_eq!(c("qemu", true, "a/b").unwrap(), full);
+        assert_eq!(c("lxc", true, "a/b").unwrap(), full[..5]);
+        assert_eq!(c("qemu", false, "a/b").unwrap(), full[1..4].iter().cloned().fold(vec![full[0].clone()], |mut v, x| { v.push(if x.0 == "full" { ("full", "0".into()) } else { x }); v }));
+        assert!(c("qemu", true, "a b").is_err());
     }
 }

@@ -192,17 +192,17 @@ pub fn check_get(path: &str) -> Res<()> {
     let seg: Vec<&str> = p.split('/').skip(1).collect();
     let ok = match seg.as_slice() {
         ["cluster", "resources" | "tasks" | "status" | "nextid" | "backup"] => true,
-        ["cluster", "ha", "status", "current"] => true,
+        ["cluster", "ha", "status", "current"] | ["pools"] => true,
         // What this token itself may do; the query names an ACL path.
         ["access", "permissions"] => return query.strip_prefix("path=/").is_some_and(|p| p.split('/').all(|s| check_id(s).is_ok()))
             .then_some(()).ok_or_else(|| "Invalid permission path".into()),
         ["nodes", n, rest @ ..] if name_ok(n) => match rest {
-            ["status" | "services" | "network" | "journal" | "tasks" | "rrddata"] => true,
+            ["status" | "services" | "network" | "journal" | "tasks" | "rrddata" | "storage"] => true,
             ["apt", "update"] | ["disks", "list"] | ["vzdump", "defaults"] => true,
             ["storage", s, "content"] => check_id(s).is_ok(),
             ["tasks", t, "status" | "log"] => check_upid(t).is_ok(),
             ["qemu" | "lxc", id, what @ ..] if id.parse::<u32>().is_ok() => {
-                matches!(what, ["rrddata" | "config" | "snapshot" | "interfaces"] | ["agent", "network-get-interfaces"])
+                matches!(what, ["rrddata" | "config" | "snapshot" | "interfaces" | "feature"] | ["agent", "network-get-interfaces"])
             }
             _ => false,
         },
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn reads_are_limited_to_what_the_ui_uses() {
-        for ok in ["/nodes/n1/network?type=any_bridge", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
+        for ok in ["/nodes/n1/network?type=any_bridge", "/pools", "/nodes/n1/storage?format=1", "/nodes/n1/qemu/100/feature?feature=copy&snapname=a-1", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
             "/nodes/n1/storage/local-lvm/content?content=backup&vmid=1", "/nodes/n1/tasks/UPID:n1:01:02:03:vzdump:100:u@pve!t:/log?start=0&limit=5000"] {
             assert!(check_get(ok).is_ok(), "{ok}");
         }

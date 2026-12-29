@@ -162,14 +162,37 @@ export function RestorePoints({ r, run, rev, storages, onBackup }: { r: Resource
     {taking && <TakeSnapshot r={r} run={run} onClose={() => setTaking(false)} />}{restore && at && <Restore v={restore} at={at} run={run} onClose={() => setRestore(undefined)} />}</>;
 }
 
+interface StoreInfo { storage: string; formats?: { supported?: string[] }; format?: [Record<string, number>, string] }
+/** The choices of Proxmox's own Clone window, offered only where they apply. */
 export function Clone({ r, run }: { r: Resource; run: Run }) {
-  const [id, setId] = useState(""), [name, setName] = useState(""), [full, setFull] = useState(!r.template), [error, setError] = useState("");
+  const all = useContext(Everything), here = all.filter((x) => x.cluster === r.cluster), vm = r.type === "qemu";
+  const [id, setId] = useState(""), [error, setError] = useState(""), [f, setF] = useState({ name: "", full: !r.template, target: r.node!, pool: "", storage: "", format: "", snapshot: "" });
+  const set = (x: Partial<typeof f>) => setF((p) => ({ ...p, ...x }));
   useEffect(() => { get<string | number>(r.cluster, "/cluster/nextid").then((n) => setId(String(n)), (e) => setError(String(e))); }, [r.cluster]);
-  return <form className="stack pad" onSubmit={(e) => { e.preventDefault(); run(`clone to ${id}`, r, () => invoke("guest_clone", { ...guest(r), newid: Number(id), name, full })); }}>
+  const { data: pools } = useApi<{ poolid: string }[]>(r.cluster, "/pools", 300000);
+  const { data: snaps } = useApi<Snapshot[]>(r.cluster, `${guestPath(r)}/snapshot`, 60000);
+  const { data: can } = useApi<{ nodes?: string[] }>(r.cluster, `${guestPath(r)}/feature?feature=${f.full ? "copy" : "clone"}${f.snapshot ? `&snapname=${f.snapshot}` : ""}`, 300000);
+  const { data: info } = useApi<StoreInfo[]>(r.cluster, `/nodes/${f.target}/storage?format=1`, 300000);
+  const points = Array.isArray(snaps) ? snaps.filter((s) => s.name !== "current") : [], nodes = here.filter((x) => x.type === "node" && running(x)).map((x) => x.node!).sort(), away = f.target !== r.node;
+  const reach = (n: string) => n === r.node || !Array.isArray(can?.nodes) || can.nodes.includes(n);
+  // Proxmox copies to another node only when the new disks land on shared storage.
+  const stores = here.filter((x) => x.type === "storage" && x.node === f.target && x.content?.split(",").includes(vm ? "images" : "rootdir") && (!away || x.shared)).map((x) => x.storage!);
+  const storage = f.full && stores.includes(f.storage) ? f.storage : "";
+  const s = Array.isArray(info) ? info.find((x) => x.storage === storage) : undefined, known = Array.isArray(s?.formats?.supported) ? s.formats.supported : Object.keys(s?.format?.[0] ?? {});
+  const formats = vm && storage ? ["qcow2", "raw", "vmdk"].filter((x) => known.includes(x)) : [], format = formats.includes(f.format) ? f.format : "";
+  return <form className="stack pad wide" onSubmit={(e) => { e.preventDefault(); run(`clone to ${id}`, r, () => invoke("guest_clone", { ...guest(r), options: { ...f, newid: Number(id), target: away ? f.target : "", storage, format } })); }}>
     {error && <p className="error">{error}</p>}
-    <label>New ID<input required type="number" min={100} max={999999999} value={id} onChange={(e) => setId(e.target.value)} /></label>
-    <label>Name<input pattern="[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?" title="Letters, digits, dots and dashes" value={name} onChange={(e) => setName(e.target.value)} /></label>
-    <label className="check"><input type="checkbox" checked={full} disabled={!r.template} onChange={(e) => setFull(e.target.checked)} /> Full copy, independent of the original{!r.template && " (only templates can be linked)"}</label><button className="primary">Clone</button></form>;
+    <div className="pair"><label>New ID<input required type="number" min={100} max={999999999} value={id} onChange={(e) => setId(e.target.value)} /></label>
+      <label>{vm ? "Name" : "Hostname"}<input pattern="[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?" title="Letters, digits, dots and dashes" value={f.name} onChange={(e) => set({ name: e.target.value })} /></label>
+      <label>Target node<select aria-label="Target node" value={f.target} onChange={(e) => set({ target: e.target.value, storage: "" })}>{nodes.map((n) => <option key={n} value={n} disabled={!reach(n)}>{n}{!reach(n) && " (can't reach the disks)"}</option>)}</select></label>
+      <label>Resource pool<select aria-label="Resource pool" value={f.pool} onChange={(e) => set({ pool: e.target.value })}><option value="">None</option>{(Array.isArray(pools) ? pools : []).map((p) => <option key={p.poolid}>{p.poolid}</option>)}</select></label>
+      {!!r.template && <label>Mode<select aria-label="Mode" value={f.full ? "full" : "linked"} onChange={(e) => set({ full: e.target.value === "full" })}><option value="linked">Linked clone</option><option value="full">Full clone</option></select></label>}
+      {!r.template && points.length > 0 && <label>Copy from<select aria-label="Copy from" value={f.snapshot} onChange={(e) => set({ snapshot: e.target.value })}><option value="">Its current state</option>{points.map((p) => <option key={p.name} value={p.name}>Snapshot {p.name}</option>)}</select></label>}
+      {f.full && <label>Target storage<select aria-label="Target storage" value={storage} onChange={(e) => set({ storage: e.target.value, format: "" })}><option value="">Same as the original</option>{stores.map((x) => <option key={x}>{x}</option>)}</select></label>}
+      {formats.length > 1 && <label>Disk format<select aria-label="Disk format" value={format} onChange={(e) => set({ format: e.target.value })}><option value="">Automatic</option>{formats.map((x) => <option key={x}>{x}</option>)}</select></label>}</div>
+    {!!r.template && <p className="muted">{f.full ? "A full clone copies every disk and doesn't depend on the template." : "A linked clone is quick and small, but needs the template's disks to keep existing."}</p>}
+    {!vm && running(r) && !f.snapshot && <p className="muted">Proxmox only clones a running container from a snapshot. Stop it, or {points.length ? "choose a snapshot above" : "take a snapshot first"}.</p>}
+    <button className="primary" disabled={!reach(f.target)}>Clone</button></form>;
 }
 
 export function Migrate({ r, nodes, run }: { r: Resource; nodes: string[]; run: Run }) {

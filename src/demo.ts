@@ -16,6 +16,7 @@ const res: Record<string, any[]> = {
 for (const [c, ns] of [["a", ["n1", "n2"]], ["b", ["edge1"]]] as const) for (const n of ns) res[c].push(
   { id: `node/${n}`, type: "node", node: n, status: "online", cpu: 0.23, maxcpu: 32, mem: 70 * G, maxmem: 128 * G, disk: 20 * G, maxdisk: 100 * G, uptime: 4e6 },
   { id: `storage/${n}/local`, type: "storage", node: n, storage: "local", status: "available", plugintype: "dir", content: "iso,backup,images,rootdir", disk: 91 * G, maxdisk: 100 * G });
+for (const n of ["n1", "n2"]) res.a.push({ id: `storage/${n}/nas`, type: "storage", node: n, storage: "nas", status: "available", plugintype: "nfs", shared: 1, content: "images,rootdir", disk: 10 * G, maxdisk: 900 * G });
 const tasks: any[] = [{ upid: "UPID:n1:0:0:0:vzdump:101:demo@pve:", node: "n1", type: "vzdump", id: "101", user: "root@pam", starttime: now() - 4000, endtime: now() - 3700, status: "job errors" }];
 const start = (a: any, type: string) => { const upid = `UPID:${a.node}:0:0:${Date.now()}:${type}:${a.vmid}:demo@pve:`; tasks.unshift({ upid, node: a.node, type, id: String(a.vmid), user: "demo@pve", starttime: now(), endtime: now() + 2, status: "OK" }); return upid; };
 const snaps: any[] = [{ name: "pre-upgrade", description: "before 13.8", snaptime: now() - 90000 }, { name: "current" }];
@@ -45,7 +46,7 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
   if (cmd === "volume_delete") { volumes.splice(volumes.findIndex((v) => v.volid === a.volid), 1); return start({ ...a, vmid: "" }, "imgdel"); }
   if (cmd === "guest_backup") { sent(a); return start(a, "vzdump"); }
   if (cmd === "guest_delete") { sent(a); const l = res[a.cluster]; l.splice(l.findIndex((r) => r.vmid === a.vmid), 1); return start(a, "qmdestroy"); }
-  if (cmd === "guest_clone") return start(a, "qmclone");
+  if (cmd === "guest_clone") { sent(a); return start(a, "qmclone"); }
   if (cmd === "service_restart") return start({ ...a, vmid: a.service }, "srvrestart");
   if (cmd === "guest_migrate") return start(a, "qmigrate");
   if (cmd === "snapshot") { if (a.op === "create") snaps.unshift({ name: a.name, description: a.description, snaptime: now() }); if (a.op === "delete") snaps.splice(snaps.findIndex((s) => s.name === a.name), 1); return start(a, "qmsnapshot"); }
@@ -61,6 +62,9 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
   if (p.startsWith("/access/permissions")) return { [p.split("=")[1]]: a.cluster === "b" ? { "Datastore.Audit": 1 } : { "Datastore.AllocateSpace": 1, "VM.Backup": 1, "VM.Console": 1, "VM.Allocate": 1, "Sys.Console": 1, "Sys.Syslog": 1 } };
   if (p === "/cluster/status") return a.cluster === "a" ? [{ type: "cluster", quorate: 1, nodes: 2 }] : [];
   if (p === "/cluster/ha/status/current") return a.cluster === "b" ? { unexpected: true } : [];
+  if (p === "/pools") return [{ poolid: "infra" }, { poolid: "work" }];
+  if (p.includes("/feature")) return { hasFeature: 1, nodes: p.includes("/qemu/900/") ? ["n1"] : ["n1", "n2"] };
+  if (/\/storage\?format/.test(p)) return ["local", "nas"].map((storage) => ({ storage, formats: { supported: ["qcow2", "raw", "vmdk"], default: "qcow2" } }));
   if (p === "/cluster/nextid") return "120";
   if (p === "/cluster/backup") return [{ id: "j1", schedule: "02:30", all: 1, storage: "local", mode: "snapshot", "next-run": now() + 30000 }];
   if (p.endsWith("/services")) return [{ service: "pveproxy", name: "pveproxy", state: "running", desc: "PVE API Proxy Server", "unit-state": "enabled" }, { service: "chrony", name: "chrony", state: "dead", desc: "NTP client", "unit-state": "disabled" }];
