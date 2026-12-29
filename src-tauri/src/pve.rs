@@ -297,9 +297,17 @@ mod tests {
         tokio::spawn(async move {
             while let Ok((s, _)) = l.accept().await {
                 let Ok(mut s) = acceptor.accept(s).await else { continue };
-                let mut buf = vec![0; 8192];
-                let n = s.read(&mut buf).await.unwrap_or(0);
-                log.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                // The whole request, as a client still sending when we hang up gets an error instead of the answer.
+                let (mut req, mut buf) = (String::new(), vec![0; 8192]);
+                loop {
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    req += &String::from_utf8_lossy(&buf[..n]);
+                    let length = |head: &str| head.to_lowercase().split("content-length: ").nth(1).map_or(0, |l| l.lines().next().unwrap().parse().unwrap());
+                    if n == 0 || req.split_once("\r\n\r\n").is_some_and(|(head, body)| body.len() >= length(head)) {
+                        break;
+                    }
+                }
+                log.lock().unwrap().push(req);
                 let r = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 let _ = s.write_all(r.as_bytes()).await;
                 let _ = s.shutdown().await;
@@ -436,12 +444,9 @@ mod tests {
         assert_eq!(*told.lock().unwrap(), [(0, 8), (8, 8)]);
         let req = seen.lock().unwrap().join("");
         assert!(req.starts_with("POST /api2/json/nodes/n1/storage/local/upload ") && !req.to_lowercase().contains("transfer-encoding"), "{req}");
-        if let Some((head, body)) = req.split_once("\r\n\r\n") {
-            let b = head.split("boundary=").nth(1).unwrap().lines().next().unwrap();
-            let len: usize = head.to_lowercase().split("content-length: ").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
-            let (before, after) = upload_parts(b, "iso", "a.iso");
-            assert_eq!(len, before.len() + 8 + after.len());
-            assert!(format!("{before}CONTENTS{after}").starts_with(body), "{body}");
-        }
+        let (head, body) = req.split_once("\r\n\r\n").unwrap();
+        let b = head.split("boundary=").nth(1).unwrap().lines().next().unwrap();
+        let (before, after) = upload_parts(b, "iso", "a.iso");
+        assert_eq!(body, format!("{before}CONTENTS{after}"));
     }
 }
