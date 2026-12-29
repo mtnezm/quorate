@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod console;
+mod manage;
 mod pve;
 mod tls;
 mod tray;
@@ -26,6 +27,7 @@ struct App {
     clusters: Mutex<Vec<Cluster>>,
     clients: Mutex<HashMap<String, Pve>>,
     consoles: console::Shared,
+    stop_upload: tokio::sync::Notify,
 }
 
 fn text(e: impl std::fmt::Display) -> String {
@@ -138,8 +140,10 @@ async fn pve_get(app: State<'_, App>, cluster: String, path: String) -> Res<Valu
 #[tauri::command]
 async fn guest_power(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, action: String) -> Res<Value> {
     pve::check_action(&kind, &action)?;
+    // Hibernating is a pause that saves the memory to disk and then stops.
+    let (action, form) = if action == "hibernate" { ("suspend", vec![("todisk", "1".to_string())]) } else { (action.as_str(), vec![]) };
     let path = format!("{}/status/{action}", pve::guest_path(&node, &kind, vmid)?);
-    app.client(&cluster).await?.call(Method::POST, &path, &[]).await
+    app.client(&cluster).await?.call(Method::POST, &path, &form).await
 }
 
 #[tauri::command]
@@ -319,13 +323,13 @@ fn clone_form(kind: &str, c: CloneTo) -> Res<Vec<(&'static str, String)>> {
     };
     add(if kind == "lxc" { "hostname" } else { "name" }, c.name, &|_| Ok(()))?;
     add("target", c.target, &|v| pve::node_path(v).map(|_| ()))?;
-    add("pool", c.pool, &|v| v.split('/').try_for_each(pve::check_id))?; // pools can be nested
+    add("pool", c.pool, &pve::check_pool)?;
     add("snapname", c.snapshot, &pve::check_snapshot)?;
     // Proxmox refuses these for linked clones.
     if c.full {
         add("storage", c.storage, &pve::check_id)?;
         if kind == "qemu" {
-            add("format", c.format, &|v| matches!(v, "raw" | "qcow2" | "vmdk").then_some(()).ok_or_else(|| "Unsupported disk format".into()))?;
+            add("format", c.format, &pve::check_format)?;
         }
     }
     Ok(form)
@@ -383,6 +387,7 @@ fn main() {
     tauri::Builder::default()
         // Must be the first plugin. Launching again brings back a hidden window.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show(app)))
+        .plugin(tauri_plugin_dialog::init()) // used from Rust only; the web view has no permission for it
         .on_window_event(tray::on_window_event)
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("clusters.json");
@@ -392,13 +397,15 @@ fn main() {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
                 Err(e) => return Err(e.into()),
             };
-            app.manage(App { file, clusters: Mutex::new(clusters), clients: Mutex::default(), consoles: Default::default() });
+            app.manage(App { file, clusters: Mutex::new(clusters), clients: Mutex::default(), consoles: Default::default(), stop_upload: Default::default() });
             tray::setup(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             list_clusters, probe, add_cluster, remove_cluster, pve_get, guest_power, guest_migrate, snapshot,
-            guest_config, guest_backup, guest_restore, guest_delete, volume_delete, volume_protect, guest_clone, service_restart, task_stop, console_open, console_send, console_close
+            guest_config, guest_backup, guest_restore, guest_delete, volume_delete, volume_protect, guest_clone, service_restart, task_stop, console_open, console_send, console_close,
+            manage::guest_create, manage::guest_template, manage::disk_grow, manage::disk_move, manage::object_save, manage::object_delete,
+            manage::job_run, manage::replication_run, manage::template_download, manage::url_download, manage::upload, manage::upload_cancel
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Quorate");

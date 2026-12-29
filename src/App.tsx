@@ -99,7 +99,7 @@ export default function App() {
   const remove = (c: Cluster) => setConfirm({ title: `Remove ${c.name}?`, text: "Quorate forgets this cluster and deletes its token from your keyring. Nothing changes on the server.", ok: "Remove", onOk: () => invoke("remove_cluster", { id: c.id }).then(() => { setSel(""); setSessions((s) => s.filter((k) => !k.startsWith(`${c.id}/`))); setClusters((l) => l!.filter((x) => x.id !== c.id)); setStates(({ [c.id]: _, ...rest }) => rest); }, (e) => setError(String(e))) });
   const guests = all.filter((x) => isGuest(x) && scope.some((c) => c.id === x.cluster) && (!r || x.node === r.node && x.cluster === r.cluster));
   const tasks = scope.flatMap((c) => states[c.id]?.tasks ?? []);
-  const newest = clusters.flatMap((c) => states[c.id]?.tasks ?? []).reduce<Task | undefined>((a, t) => (!a || t.starttime > a.starttime ? t : a), undefined);
+  const everyTask = clusters.flatMap((c) => states[c.id]?.tasks ?? []);
   const peers = r ? all.filter((n) => n.type === "node" && n.cluster === r.cluster && n.status === "online" && n.node !== r.node).map((n) => n.node!) : [];
   const storesOf = (g: Resource) => all.filter((x) => x.type === "storage" && x.cluster === g.cluster && x.node === g.node && x.content?.split(",").includes("backup"));
   const onMenu = (k: string, e: MouseEvent) => setMenu({ at: menuAt(e), k });
@@ -159,7 +159,7 @@ export default function App() {
       {(r || cluster) && scope.filter((c) => c.id === (r?.cluster ?? sel) && states[c.id]?.error).map((c) => <div className="banner" key={c.id}>{c.name}: {states[c.id].error}{states[c.id].resources.length > 0 && " (showing the last known data)"}</div>)}
       <div className="work"><div className="panel" key={`${sel}|${tab}`}>{clusters.length ? <Guard>{panel()}</Guard> : <div className="empty"><p>Connect to a Proxmox VE cluster to get started.</p><button className="primary" onClick={() => setModal("add")}>Add cluster</button></div>}</div>
         {live.map(({ k, x }) => <Console key={k} r={x} visible={k === sel && isConsole(tab)} onDisconnect={() => disconnect(k)} onIdle={() => idle(k)} />)}</div>
-      {clusters.length > 0 && <Dock log={log} latest={newest} open={logOpen} setOpen={setLogOpen} openLog={openLog} run={run} onDone={bump} />}
+      {clusters.length > 0 && <Dock log={log} tasks={everyTask} names={name} open={logOpen} setOpen={setLogOpen} openLog={openLog} closeLog={() => setLog(undefined)} run={run} onDone={bump} />}
     </main>
     {modal === "add" && <AddCluster onClose={() => setModal(undefined)} onAdded={(c) => { setClusters((l) => [...l!, c]); setModal(undefined); setSel(c.id); }} />}
     {modal === "palette" && <Palette commands={commands} onClose={() => setModal(undefined)} />}

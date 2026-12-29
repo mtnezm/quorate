@@ -1,9 +1,11 @@
 //! Minimal Proxmox VE API client.
 use crate::tls::{self, Trust};
+use futures_util::{stream, StreamExt};
 use reqwest::{header, redirect, Client, ClientBuilder, Method, Url};
 use serde::Serialize;
 use serde_json::Value;
 use std::{error::Error as _, time::Duration};
+use tokio::io::AsyncReadExt;
 
 pub type Res<T> = Result<T, String>;
 
@@ -105,7 +107,10 @@ impl Pve {
         if method == Method::POST || method == Method::PUT {
             req = req.form(form);
         }
-        let mut resp = req.send().await.map_err(describe)?;
+        Self::answer(req.send().await.map_err(describe)?).await
+    }
+
+    async fn answer(mut resp: reqwest::Response) -> Res<Value> {
         let status = resp.status();
         let mut raw = vec![];
         while let Some(chunk) = resp.chunk().await.map_err(describe)? {
@@ -131,6 +136,43 @@ impl Pve {
     }
 }
 
+/// Proxmox reads uploads with its own parser, which wants exactly this order: the options, then the file.
+fn upload_parts(boundary: &str, content: &str, name: &str) -> (String, String) {
+    (
+        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"content\"\r\n\r\n{content}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"filename\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"),
+        format!("\r\n--{boundary}--\r\n"),
+    )
+}
+
+impl Pve {
+    /// Sends a file without reading it into memory. `content` and `name` must be checked already.
+    pub async fn upload(&self, path: &str, content: &str, name: &str, file: &std::path::Path, progress: impl Fn(u64, u64) + Send + 'static) -> Res<Value> {
+        let open = |e: std::io::Error| format!("{}: {e}", file.display());
+        let f = tokio::fs::File::open(file).await.map_err(open)?;
+        let size = f.metadata().await.map_err(open)?.len();
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+        let boundary = format!("quorate-{nanos:x}-{:x}", std::process::id());
+        let (before, after) = upload_parts(&boundary, content, name);
+        let length = before.len() as u64 + size + after.len() as u64;
+        let data = stream::try_unfold((f, 0u64), move |(mut f, done)| {
+            progress(done, size);
+            async move {
+                let mut buf = vec![0; 256 << 10];
+                let n = f.read(&mut buf).await?;
+                buf.truncate(n);
+                Ok::<_, std::io::Error>((n > 0).then_some((buf, (f, done + n as u64))))
+            }
+        });
+        let body = stream::iter([Ok(before.into_bytes())]).chain(data).chain(stream::iter([Ok(after.into_bytes())]));
+        let req = self.http.post(format!("{}/api2/json{path}", self.base))
+            .timeout(Duration::from_secs(24 * 3600)) // the usual limit covers the whole request
+            .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+            .header(header::CONTENT_LENGTH, length)
+            .body(reqwest::Body::wrap_stream(body));
+        Self::answer(req.send().await.map_err(describe)?).await
+    }
+}
+
 fn name_ok(s: &str) -> bool {
     !s.is_empty() && s.len() < 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
@@ -144,7 +186,7 @@ pub fn guest_path(node: &str, kind: &str, vmid: u32) -> Res<String> {
 
 pub fn check_action(kind: &str, action: &str) -> Res<()> {
     match (kind, action) {
-        (_, "start" | "shutdown" | "stop" | "reboot") | ("qemu", "reset" | "suspend" | "resume") => Ok(()),
+        (_, "start" | "shutdown" | "stop" | "reboot") | ("qemu", "reset" | "suspend" | "hibernate" | "resume") => Ok(()),
         _ => Err(format!("Unsupported action: {action}")),
     }
 }
@@ -165,6 +207,15 @@ pub fn check_id(s: &str) -> Res<()> {
         && s.len() < 64 && !s.contains("..")
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.@".contains(&b));
     ok.then_some(()).ok_or_else(|| format!("Invalid name: {s}"))
+}
+
+/// Pools can be nested, as in a/b.
+pub fn check_pool(s: &str) -> Res<()> {
+    s.split('/').try_for_each(check_id)
+}
+
+pub fn check_format(s: &str) -> Res<()> {
+    matches!(s, "raw" | "qcow2" | "vmdk").then_some(()).ok_or_else(|| "Unsupported disk format".into())
 }
 
 /// A file on a storage: a backup, ISO or container template. Never a guest's disk.
@@ -191,13 +242,13 @@ pub fn check_get(path: &str) -> Res<()> {
     let (p, query) = path.split_once('?').unwrap_or((path, ""));
     let seg: Vec<&str> = p.split('/').skip(1).collect();
     let ok = match seg.as_slice() {
-        ["cluster", "resources" | "tasks" | "status" | "nextid" | "backup"] => true,
-        ["cluster", "ha", "status", "current"] | ["pools"] => true,
+        ["cluster", "resources" | "tasks" | "status" | "nextid" | "backup" | "replication"] => true,
+        ["cluster", "ha", "status", "current"] | ["cluster", "ha", "resources" | "rules"] | ["cluster", "mapping", "usb" | "pci"] | ["pools"] => true,
         // What this token itself may do; the query names an ACL path.
         ["access", "permissions"] => return query.strip_prefix("path=/").is_some_and(|p| p.split('/').all(|s| check_id(s).is_ok()))
             .then_some(()).ok_or_else(|| "Invalid permission path".into()),
         ["nodes", n, rest @ ..] if name_ok(n) => match rest {
-            ["status" | "services" | "network" | "journal" | "tasks" | "rrddata" | "storage"] => true,
+            ["status" | "services" | "network" | "journal" | "tasks" | "rrddata" | "storage" | "aplinfo" | "replication"] => true,
             ["apt", "update"] | ["disks", "list"] | ["vzdump", "defaults"] => true,
             ["storage", s, "content"] => check_id(s).is_ok(),
             ["tasks", t, "status" | "log"] => check_upid(t).is_ok(),
@@ -226,7 +277,7 @@ pub fn check_option(k: &str) -> Res<()> {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncWriteExt;
 
     /// One-response TLS server. Returns address, fingerprint and the requests it saw.
     async fn server(status: &'static str, body: &'static str) -> (String, String, Arc<Mutex<Vec<String>>>) {
@@ -324,7 +375,7 @@ mod tests {
 
     #[test]
     fn reads_are_limited_to_what_the_ui_uses() {
-        for ok in ["/nodes/n1/network?type=any_bridge", "/pools", "/nodes/n1/storage?format=1", "/nodes/n1/qemu/100/feature?feature=copy&snapname=a-1", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
+        for ok in ["/nodes/n1/network?type=any_bridge", "/cluster/ha/rules", "/cluster/mapping/usb", "/cluster/replication", "/nodes/n1/aplinfo", "/pools", "/nodes/n1/storage?format=1", "/nodes/n1/qemu/100/feature?feature=copy&snapname=a-1", "/nodes/n1/storage/local/content?content=iso", "/nodes/n1/vzdump/defaults?storage=nas.main", "/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
             "/nodes/n1/storage/local-lvm/content?content=backup&vmid=1", "/nodes/n1/tasks/UPID:n1:01:02:03:vzdump:100:u@pve!t:/log?start=0&limit=5000"] {
             assert!(check_get(ok).is_ok(), "{ok}");
         }
@@ -369,6 +420,28 @@ mod tests {
             let e = c.call(Method::GET, "/version", &[]).await.unwrap_err();
             println!("  wrong name  -> {e}");
             assert!(!e.starts_with("401"), "must fail before HTTP");
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_streams_the_file_in_proxmox_order() {
+        let (url, fp, seen) = server("200 OK", r#"{"data":"UPID:x"}"#).await;
+        let file = std::env::temp_dir().join(format!("quorate-test-{}.iso", std::process::id()));
+        std::fs::write(&file, b"CONTENTS").unwrap();
+        let told = Arc::new(Mutex::new(vec![]));
+        let t = told.clone();
+        let r = Pve::new(&url, "u@pve!t", "s", &Trust::Pin(fp)).unwrap().upload("/nodes/n1/storage/local/upload", "iso", "a.iso", &file, move |d, s| t.lock().unwrap().push((d, s))).await;
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(r.unwrap(), "UPID:x");
+        assert_eq!(*told.lock().unwrap(), [(0, 8), (8, 8)]);
+        let req = seen.lock().unwrap().join("");
+        assert!(req.starts_with("POST /api2/json/nodes/n1/storage/local/upload ") && !req.to_lowercase().contains("transfer-encoding"), "{req}");
+        if let Some((head, body)) = req.split_once("\r\n\r\n") {
+            let b = head.split("boundary=").nth(1).unwrap().lines().next().unwrap();
+            let len: usize = head.to_lowercase().split("content-length: ").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
+            let (before, after) = upload_parts(b, "iso", "a.iso");
+            assert_eq!(len, before.len() + 8 + after.len());
+            assert!(format!("{before}CONTENTS{after}").starts_with(body), "{body}");
         }
     }
 }
