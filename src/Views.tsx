@@ -1,6 +1,7 @@
 import { useMemo, type MouseEvent } from "react";
 import { bytes, duration, frac, invoke, isGuest, key, running, title, when, type Cluster, type Resource } from "./api";
 import { actions, power } from "./Guest";
+import { AddFiles, type StartUpload } from "./Files";
 import { useApi, type State } from "./hooks";
 import { Table, type Col } from "./Table";
 import { ApiTable, Bar, Charts, Needs, Status, type OpenLog, type Run } from "./ui";
@@ -47,8 +48,6 @@ export function Guests({ rows, name, open, console: openConsole, run, onMenu }: 
 
 type Any = Record<string, string | number | undefined>;
 const s = (name: string, k: string): Col<Any> => ({ name, value: (r) => r[k] ?? "" });
-export const Jobs = ({ c }: { c: string }) => <ApiTable<Any> cluster={c} path="/cluster/backup" id={(r) => String(r.id)} empty="No backup jobs are scheduled." cols={[s("Schedule", "schedule"), { name: "Enabled", value: (r) => (r.enabled === 0 ? "no" : "yes"), cell: (r) => <Status s={r.enabled === 0 ? "no" : "yes"} /> }, { name: "Guests", value: (r) => (r.all ? `all${r.exclude ? ` except ${r.exclude}` : ""}` : r.vmid ?? r.pool ?? "") }, s("Storage", "storage"), s("Mode", "mode"), { name: "Next run", value: (r) => r["next-run"] ?? 0, cell: (r) => when(r["next-run"] as number) }, s("Comment", "comment")]} />;
-export const Ha = ({ c }: { c: string }) => <ApiTable<Any> cluster={c} path="/cluster/ha/status/current" id={(r) => String(r.id)} empty="High availability is not in use." cols={[s("Item", "id"), s("Type", "type"), s("Node", "node"), s("Status", "status")]} />;
 
 export function NodeSummary({ r }: { r: Resource }) {
   const { data: d, error } = useApi<{ pveversion?: string; "current-kernel"?: { release: string }; cpuinfo?: { model: string; sockets: number; cores: number }; loadavg?: string[]; swap?: { used: number; total: number }; rootfs?: { used: number; total: number } }>(r.cluster, `/nodes/${r.node}/status`);
@@ -65,9 +64,10 @@ export function Journal({ r }: { r: Resource }) {
   return <><Needs cluster={r.cluster} path={`/nodes/${r.node}`} priv="Sys.Syslog" why="Proxmox won't show the system log." />{error && <p className="error pad">{error}</p>}<pre className="journal">{data?.filter((l) => !/^s=[0-9a-f]+;/.test(l)).reverse().join("\n")}</pre></>; // newest first; the API adds cursor lines
 }
 
-export function Storage({ r, run, rev }: { r: Resource; run: Run; rev: number }) {
+export function Storage({ r, run, rev, upload, busy }: { r: Resource; run: Run; rev: number; upload: StartUpload; busy: boolean }) {
   const { data, error } = useApi<Volume[]>(r.cluster, `/nodes/${r.node}/storage/${r.storage}/content`, 60000, rev);
   return <><div className="pad"><Bar v={frac(r.disk, r.maxdisk)} text={`${pair(r.disk, r.maxdisk)} used`} /><p className="muted">{r.plugintype}{r.shared ? ", shared between nodes" : ""}. Holds {r.content?.split(",").join(", ")}.</p></div>
+    <AddFiles at={r} run={run} upload={upload} busy={busy} />
     {r.content?.split(",").includes("backup") && <Needs cluster={r.cluster} path={`/storage/${r.storage}`} priv="Datastore.AllocateSpace" why="Proxmox leaves backups out of this list." />}
     {error && <p className="error pad">{error}</p>}{data ? <Volumes list={data} at={r} run={run} empty="Nothing to show here." /> : !error && <div className="empty">Loading…</div>}</>;
 }

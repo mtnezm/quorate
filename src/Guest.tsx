@@ -1,5 +1,6 @@
-import { Fragment, useContext, useEffect, useMemo, useState } from "react";
-import { byName, ConfigForm, DISK, head, isCd, isNet, nic, OS, prop } from "./ConfigForm";
+import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { byName, ConfigForm, DISK, head, isCd, isNet, nic, OS, prop, plain } from "./ConfigForm";
+import { useFormats } from "./fields";
 import { Notes } from "./Notes";
 import { bytes, duration, frac, get, guest, guestPath, invoke, isGuest, running, title, when, type Resource, type Snapshot } from "./api";
 import { Modal } from "./Dialogs";
@@ -14,11 +15,16 @@ export const actions = (r: Resource) => {
   if (r.status !== "running") return ["start"];
   return ["shutdown", "reboot", "stop", ...(r.type === "qemu" ? ["reset"] : [])];
 };
+/** How a value reads in the list of changes. */
+const secret = (k: string, v?: string) => (k === "cipassword" ? "•••" : k === "sshkeys" ? plain(v ?? "") : v);
+/** Less common ones, for menus. */
+export const moreActions = (r: Resource) => (r.type === "qemu" && r.status === "running" ? ["pause", "hibernate"] : []);
 export const power = (run: Run, r: Resource, action: string) =>
-  run(action, r, () => invoke("guest_power", { ...guest(r), action }),
+  run(action, r, () => invoke("guest_power", { ...guest(r), action: action === "pause" ? "suspend" : action }),
     action === "stop" ? "This cuts power immediately. Unsaved data in the guest may be lost." :
     action === "reset" ? "This is a hard reset. Unsaved data in the guest may be lost." :
-    action === "start" || action === "resume" ? undefined : `The guest will ${action === "reboot" ? "restart" : "shut down"}.`);
+    action === "hibernate" ? "Its memory is saved to disk and it stops. Starting it continues where it was." :
+    action === "start" || action === "resume" || action === "pause" ? undefined : `The guest will ${action === "reboot" ? "restart" : "shut down"}.`);
 
 interface AgentIf { name: string; inet?: string; inet6?: string; "ip-addresses"?: { "ip-address": string }[] }
 function Addresses({ r }: { r: Resource }) {
@@ -93,9 +99,12 @@ export function changes(a: Map<string, string>, b: Map<string, string>, vm: bool
 
 export function Config({ r, run, rev }: { r: Resource; run: Run; rev: number }) {
   const [base, setBase] = useState<{ digest: string; text: string }>(), [text, setText] = useState(""), [error, setError] = useState(""), [n, setN] = useState(0), [view, setView] = useSaved("config-view", "form");
+  // Reloads when a task ends, such as moving a disk, but never over unsaved edits.
+  const forced = useRef(true), dirty = useRef(false);
+  dirty.current = !!base && text !== base.text;
   useEffect(() => {
     let live = true;
-    get<Record<string, unknown>>(r.cluster, `${guestPath(r)}/config`).then((c) => { if (live) { const t = toText(c); setBase({ digest: String(c.digest ?? ""), text: t }); setText(t); setError(""); } }, (e) => live && setError(String(e)));
+    get<Record<string, unknown>>(r.cluster, `${guestPath(r)}/config`).then((c) => { if (live && (forced.current || !dirty.current)) { forced.current = false; const t = toText(c); setBase({ digest: String(c.digest ?? ""), text: t }); setText(t); setError(""); } }, (e) => live && setError(String(e)));
     return () => { live = false; };
   }, [r.cluster, r.id, r.node, n, rev]);
   const diff = useMemo((): ReturnType<typeof changes> & { problem: string; was?: Map<string, string>; now?: Map<string, string> } => {
@@ -107,16 +116,16 @@ export function Config({ r, run, rev }: { r: Resource; run: Run; rev: number }) 
   }, [base, text, r.type]);
   // Removing unusedN destroys the volume; removing a container mount point detaches it.
   const wipes = diff.del.filter((k) => /^unused\d+$/.test(k));
-  const apply = () => run("change config", r, async () => { await invoke("guest_config", { ...guest(r), digest: base!.digest, set: diff.set, delete: diff.del }); setN((x) => x + 1); },
+  const apply = () => run("change config", r, async () => { await invoke("guest_config", { ...guest(r), digest: base!.digest, set: diff.set, delete: diff.del }); forced.current = true; setN((x) => x + 1); },
     wipes.length ? `Removing ${wipes.join(", ")} permanently deletes the disk and everything on it.` : `${diff.lines.length} option${diff.lines.length > 1 ? "s" : ""} will change.${running(r) ? " Some changes only take effect after a full stop and start." : ""}`);
   if (error && !base) return <p className="error pad">{error}</p>;
   // Both views edit the same text, so the changes shown and sent are the same either way.
   const patch = (p: Record<string, string | undefined>) => setText((t) => { const m = parse(t); for (const [k, v] of Object.entries(p)) if (v) m.set(k, v); else m.delete(k); return toText(Object.fromEntries(m)); });
   const form = view !== "text";
   return <div className="editor"><div className="side2"><div className="frames" role="group" aria-label="View"><button aria-pressed={form} onClick={() => setView("form")}>Form</button><button aria-pressed={!form} onClick={() => setView("text")}>Text</button></div>
-    {form ? diff.was && diff.now ? <ConfigForm r={r} base={diff.was} now={diff.now} set={patch} /> : <p className="muted pad">{diff.problem ? "Fix the problem in the text view first." : "Loading…"}</p> : <textarea className="raw" spellCheck={false} aria-label="Guest configuration" value={text} onChange={(e) => setText(e.target.value)} />}</div>
+    {form ? diff.was && diff.now ? <ConfigForm r={r} base={diff.was} now={diff.now} set={patch} run={run} clean={text === base?.text} /> : <p className="muted pad">{diff.problem ? "Fix the problem in the text view first." : "Loading…"}</p> : <textarea className="raw" spellCheck={false} aria-label="Guest configuration" value={text} onChange={(e) => setText(e.target.value)} />}</div>
     <aside><h3>Changes</h3>{diff.problem ? <p className="error">{diff.problem}</p> : !diff.lines.length ? <p className="muted">Edit the options on the left. Changes show up here before anything is sent.</p> :
-      <div className="diff">{diff.lines.map((l) => <div key={l.k}>{l.from !== undefined && <del>{l.k}: {l.from}</del>}{l.to !== undefined && <ins>{l.k}: {l.to}</ins>}<button aria-label={`Undo ${l.k}`} onClick={() => patch({ [l.k]: diff.was!.get(l.k) })}>Undo</button></div>)}</div>}
+      <div className="diff">{diff.lines.map((l) => <div key={l.k}>{l.from !== undefined && <del>{l.k}: {secret(l.k, l.from)}</del>}{l.to !== undefined && <ins>{l.k}: {secret(l.k, l.to)}</ins>}<button aria-label={`Undo ${l.k}`} onClick={() => patch({ [l.k]: diff.was!.get(l.k) })}>Undo</button></div>)}</div>}
       <footer><button disabled={!base || text === base.text} onClick={() => setText(base!.text)}>Discard</button><button className="primary" disabled={!!diff.problem || !diff.lines.length} onClick={apply}>Apply…</button></footer></aside></div>;
 }
 
@@ -162,7 +171,6 @@ export function RestorePoints({ r, run, rev, storages, onBackup }: { r: Resource
     {taking && <TakeSnapshot r={r} run={run} onClose={() => setTaking(false)} />}{restore && at && <Restore v={restore} at={at} run={run} onClose={() => setRestore(undefined)} />}</>;
 }
 
-interface StoreInfo { storage: string; formats?: { supported?: string[] }; format?: [Record<string, number>, string] }
 /** The choices of Proxmox's own Clone window, offered only where they apply. */
 export function Clone({ r, run }: { r: Resource; run: Run }) {
   const all = useContext(Everything), here = all.filter((x) => x.cluster === r.cluster), vm = r.type === "qemu";
@@ -172,14 +180,13 @@ export function Clone({ r, run }: { r: Resource; run: Run }) {
   const { data: pools } = useApi<{ poolid: string }[]>(r.cluster, "/pools", 300000);
   const { data: snaps } = useApi<Snapshot[]>(r.cluster, `${guestPath(r)}/snapshot`, 60000);
   const { data: can } = useApi<{ nodes?: string[] }>(r.cluster, `${guestPath(r)}/feature?feature=${f.full ? "copy" : "clone"}${f.snapshot ? `&snapname=${f.snapshot}` : ""}`, 300000);
-  const { data: info } = useApi<StoreInfo[]>(r.cluster, `/nodes/${f.target}/storage?format=1`, 300000);
+  const formatsOf = useFormats(r.cluster, f.target);
   const points = Array.isArray(snaps) ? snaps.filter((s) => s.name !== "current") : [], nodes = here.filter((x) => x.type === "node" && running(x)).map((x) => x.node!).sort(), away = f.target !== r.node;
   const reach = (n: string) => n === r.node || !Array.isArray(can?.nodes) || can.nodes.includes(n);
   // Proxmox copies to another node only when the new disks land on shared storage.
   const stores = here.filter((x) => x.type === "storage" && x.node === f.target && x.content?.split(",").includes(vm ? "images" : "rootdir") && (!away || x.shared)).map((x) => x.storage!);
   const storage = f.full && stores.includes(f.storage) ? f.storage : "";
-  const s = Array.isArray(info) ? info.find((x) => x.storage === storage) : undefined, known = Array.isArray(s?.formats?.supported) ? s.formats.supported : Object.keys(s?.format?.[0] ?? {});
-  const formats = vm && storage ? ["qcow2", "raw", "vmdk"].filter((x) => known.includes(x)) : [], format = formats.includes(f.format) ? f.format : "";
+  const formats = vm && storage ? formatsOf(storage) : [], format = formats.includes(f.format) ? f.format : "";
   return <form className="stack pad wide" onSubmit={(e) => { e.preventDefault(); run(`clone to ${id}`, r, () => invoke("guest_clone", { ...guest(r), options: { ...f, newid: Number(id), target: away ? f.target : "", storage, format } })); }}>
     {error && <p className="error">{error}</p>}
     <div className="pair"><label>New ID<input required type="number" min={100} max={999999999} value={id} onChange={(e) => setId(e.target.value)} /></label>

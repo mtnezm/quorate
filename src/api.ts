@@ -40,6 +40,13 @@ export async function openConsole(r: Resource, onData: (d: ArrayBuffer) => void,
   };
   return { password, send: (d) => { queue.push(d.slice()); pump(); }, close: () => { tauriInvoke("console_close", { id }).catch(() => {}); } };
 }
+/** The file is picked and read outside the web view; this only hears how far along it is. */
+export async function uploadFile(at: Resource, content: string, onProgress: (p: { name: string; done: number }) => void): Promise<unknown> {
+  if (import.meta.env.DEV && !isTauri()) return (await import("./demo")).demoUpload(at, content, onProgress);
+  const progress = new Channel<{ name: string; done: number }>();
+  progress.onmessage = onProgress;
+  return tauriInvoke("upload", { cluster: at.cluster, node: at.node, storage: at.storage, content, progress });
+}
 export const get = <T,>(cluster: string, path: string) => invoke<T>("pve_get", { cluster, path });
 export const guest = (r: Resource) => ({ cluster: r.cluster, node: r.node!, kind: r.type, vmid: r.vmid! });
 export const guestPath = (r: Resource) => `/nodes/${r.node}/${r.type}/${r.vmid}`;

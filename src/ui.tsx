@@ -25,14 +25,20 @@ export class Guard extends Component<{ children: ReactNode }, { error?: Error }>
 }
 
 /** Shows the fix when the token lacks a privilege. Proxmox often just leaves things out instead of saying so. */
-const ROLES: Record<string, { at: string; role: string }> = { "Sys.Console": { at: "/nodes", role: "PVESysAdmin" }, "Sys.Syslog": { at: "/nodes", role: "PVESysAdmin" }, "Datastore.AllocateSpace": { at: "/storage", role: "PVEDatastoreUser" }, "VM.Backup": { at: "/vms", role: "PVEVMAdmin" }, "SDN.Use": { at: "/sdn", role: "PVESDNUser" }, "VM.Console": { at: "/vms", role: "PVEVMAdmin" }, "VM.Allocate": { at: "/vms", role: "PVEVMAdmin" } };
-export function Needs({ cluster, path, priv, why }: { cluster: string; path: string; priv: string; why: string }) {
+const role = (at: string, role: string) => ({ at, role }), OWN = (at: string, role: string, privs: string) => ({ at, role, privs });
+const ROLES: Record<string, { at: string; role: string; privs?: string }> = {
+  "Sys.Console": role("/nodes", "PVESysAdmin"), "Sys.Syslog": role("/nodes", "PVESysAdmin"), "Datastore.AllocateSpace": role("/storage", "PVEDatastoreUser"), "Datastore.AllocateTemplate": role("/storage", "PVEDatastoreAdmin"), "Datastore.Allocate": role("/storage", "PVEDatastoreAdmin"),
+  "VM.Backup": role("/vms", "PVEVMAdmin"), "VM.Console": role("/vms", "PVEVMAdmin"), "VM.Allocate": role("/vms", "PVEVMAdmin"), "VM.Replicate": role("/vms", "PVEVMAdmin"), "SDN.Use": role("/sdn", "PVESDNUser"), "Mapping.Use": role("/mapping", "PVEMappingUser"),
+  // No built-in role has these, short of Administrator.
+  "Sys.AccessNetwork": OWN("/nodes", "QuorateDownload", "Sys.AccessNetwork"), "Sys.Modify": OWN("/", "QuorateJobs", "Sys.Modify"),
+};
+export function Needs({ cluster, path, priv, why, at: where }: { cluster: string; path: string; priv: string; why: string; at?: string }) {
   const { data } = useApi<Record<string, Record<string, number>>>(cluster, `/access/permissions?path=${path}`, 10000);
   const user = useContext(TokenIds)[cluster]?.split("!")[0] ?? "USER";
   // Older servers may not answer this; then say nothing rather than guess.
   if (!data || typeof data !== "object" || Object.values(data).some((p) => priv in p)) return null;
-  const { at, role } = ROLES[priv];
-  return <div className="notice needs" role="note"><p>{why} This token does not have <b>{priv}</b> on {path}. To grant it, run this on a Proxmox node:</p><code>pveum acl modify {at} --users {user} --roles {role}</code><small>If the token has "Privilege Separation" on, grant the role to the token too, with --tokens.</small></div>;
+  const { role, privs, ...r } = ROLES[priv], at = where ?? r.at;
+  return <div className="notice needs" role="note"><p>{why} This token does not have <b>{priv}</b> on {path}. To grant it, run this on a Proxmox node:</p>{privs && <code>pveum role add {role} --privs {privs}</code>}<code>pveum acl modify {at} --users {user} --roles {role}</code><small>If the token has "Privilege Separation" on, grant the role to the token too, with --tokens.{priv === "Sys.Modify" && " This one is powerful: it also allows changing settings of the whole cluster."}</small></div>;
 }
 export const TokenIds = createContext<Record<string, string>>({});
 

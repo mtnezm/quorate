@@ -1,6 +1,6 @@
 # Local package: builds this checkout. An AUR version needs a published release as its source.
 pkgname=quorate-local
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Desktop client for Proxmox VE clusters"
 arch=(x86_64)

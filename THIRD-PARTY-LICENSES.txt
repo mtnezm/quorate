@@ -400,6 +400,9 @@ gtk-sys 0.19.0
 gtk3-macros 0.19.0
     MIT
     https://crates.io/crates/gtk3-macros/0.19.0
+hashbrown 0.12.3
+    MIT OR Apache-2.0
+    https://crates.io/crates/hashbrown/0.12.3
 hashbrown 0.17.2
     MIT OR Apache-2.0
     https://crates.io/crates/hashbrown/0.17.2
@@ -478,6 +481,9 @@ idna_adapter 1.2.2
 image 0.25.10
     MIT OR Apache-2.0
     https://crates.io/crates/image/0.25.10
+indexmap 1.9.3
+    Apache-2.0 OR MIT
+    https://crates.io/crates/indexmap/1.9.3
 indexmap 2.15.0
     Apache-2.0 OR MIT
     https://crates.io/crates/indexmap/2.15.0
@@ -751,6 +757,9 @@ regex-syntax 0.8.12
 reqwest 0.12.28
     MIT OR Apache-2.0
     https://crates.io/crates/reqwest/0.12.28
+rfd 0.18.0
+    MIT
+    https://crates.io/crates/rfd/0.18.0
 ring 0.17.14
     Apache-2.0 AND ISC
     https://crates.io/crates/ring/0.17.14
@@ -922,6 +931,12 @@ tauri-codegen 2.8.1
 tauri-macros 2.8.1
     Apache-2.0 OR MIT
     https://crates.io/crates/tauri-macros/2.8.1
+tauri-plugin-dialog 2.9.0
+    Apache-2.0 OR MIT
+    https://crates.io/crates/tauri-plugin-dialog/2.9.0
+tauri-plugin-fs 2.8.0
+    Apache-2.0 OR MIT
+    https://crates.io/crates/tauri-plugin-fs/2.8.0
 tauri-plugin-single-instance 2.5.5
     Apache-2.0 OR MIT
     https://crates.io/crates/tauri-plugin-single-instance/2.5.5
@@ -970,6 +985,9 @@ tokio-rustls 0.26.6
 tokio-tungstenite 0.29.0
     MIT
     https://crates.io/crates/tokio-tungstenite/0.29.0
+tokio-util 0.7.20
+    MIT
+    https://crates.io/crates/tokio-util/0.7.20
 toml 1.2.3+spec-1.1.0
     MIT OR Apache-2.0
     https://crates.io/crates/toml/1.2.3+spec-1.1.0
@@ -1781,7 +1799,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-Applies to: @tauri-apps/api 2.13.0, fdeflate 0.3.7, field-offset 0.3.8, image 0.25.10, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, sync_wrapper 1.0.3, tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, time 0.3.55, time-core 0.1.9, time-macros 0.2.32
+Applies to: @tauri-apps/api 2.13.0, fdeflate 0.3.7, field-offset 0.3.8, image 0.25.10, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.19, raw-window-handle 0.6.2, sync_wrapper 1.0.3, tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1, time 0.3.55, time-core 0.1.9, time-macros 0.2.32
 ==============================================================================
 
 Apache License
@@ -1962,7 +1980,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 
 ==============================================================================
-Applies to: @tauri-apps/api 2.13.0, tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1
+Applies to: @tauri-apps/api 2.13.0, tauri 2.13.1, tauri-codegen 2.8.1, tauri-macros 2.8.1, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-runtime 2.13.1, tauri-runtime-wry 2.14.0, tauri-utils 2.11.1
 ==============================================================================
 
 MIT License
@@ -3022,7 +3040,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ==============================================================================
-Applies to: asn1-rs 0.7.2, asn1-rs-derive 0.6.0, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-recursion 1.2.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.22.1, base64 0.23.1, bitflags 2.13.3, blocking 1.7.0, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, dbus-secret-service 4.2.1, der-parser 10.0.0, displaydoc 0.2.7, equivalent 1.0.3, errno 0.3.15, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flate2 1.2.0, fnv 1.0.7, form_urlencoded 1.2.3, futures-lite 2.7.0, glob 0.3.4, hashbrown 0.17.2, heck 0.5.0, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.11, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, muda 0.22.3, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, ring 0.17.14, rusticata-macros 4.1.0, rustix 1.1.7, rustls 0.23.49, rustls-native-certs 0.8.5, scopeguard 1.2.0, secret-service 4.0.0, serde_with 3.25.0, serde_with_macros 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.9, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, tendril 0.5.1, tray-icon 0.27.0, tungstenite 0.29.0, url 2.5.9, uuid 1.30.0, web_atoms 0.3.0, wry 0.58.2, x509-parser 0.17.0
+Applies to: asn1-rs 0.7.2, asn1-rs-derive 0.6.0, async-channel 2.5.0, async-executor 1.14.1, async-io 2.7.0, async-lock 3.5.0, async-process 2.6.0, async-recursion 1.2.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, base64 0.22.1, base64 0.23.1, bitflags 2.13.3, blocking 1.7.0, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, dbus-secret-service 4.2.1, der-parser 10.0.0, displaydoc 0.2.7, equivalent 1.0.3, errno 0.3.15, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flate2 1.2.0, fnv 1.0.7, form_urlencoded 1.2.3, futures-lite 2.7.0, glob 0.3.4, hashbrown 0.12.3, hashbrown 0.17.2, heck 0.5.0, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.11, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.15.0, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, muda 0.22.3, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.1, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, ring 0.17.14, rusticata-macros 4.1.0, rustix 1.1.7, rustls 0.23.49, rustls-native-certs 0.8.5, scopeguard 1.2.0, secret-service 4.0.0, serde_with 3.25.0, serde_with_macros 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.9, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.11.0, tendril 0.5.1, tray-icon 0.27.0, tungstenite 0.29.0, url 2.5.9, uuid 1.30.0, web_atoms 0.3.0, wry 0.58.2, x509-parser 0.17.0
 ==============================================================================
 
 Apache License
@@ -7693,7 +7711,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-Applies to: hashbrown 0.17.2
+Applies to: hashbrown 0.12.3, hashbrown 0.17.2
 ==============================================================================
 
 Copyright (c) 2016 Amanieu d'Antras
@@ -8418,7 +8436,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-Applies to: indexmap 2.15.0
+Applies to: indexmap 1.9.3, indexmap 2.15.0
 ==============================================================================
 
 Copyright (c) 2016--2017
@@ -12941,6 +12959,58 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
+Applies to: rfd 0.18.0
+==============================================================================
+
+MIT License
+
+Copyright (c) 2022 Bartłomiej Maryńczak
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+Applies to: rfd 0.18.0
+==============================================================================
+
+MIT License
+
+Copyright (c) 2020 Bilal Elmoussaoui
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
 Applies to: ring 0.17.14
 ==============================================================================
 
@@ -14438,7 +14508,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tao.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ==============================================================================
-Applies to: tauri-plugin-single-instance 2.5.5
+Applies to: tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-single-instance 2.5.5
 ==============================================================================
 
 SPDXVersion: SPDX-2.1
@@ -14543,7 +14613,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-Applies to: tokio 1.55.1
+Applies to: tokio 1.55.1, tokio-util 0.7.20
 ==============================================================================
 
 MIT License
