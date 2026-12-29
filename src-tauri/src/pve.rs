@@ -167,6 +167,18 @@ pub fn check_id(s: &str) -> Res<()> {
     ok.then_some(()).ok_or_else(|| format!("Invalid name: {s}"))
 }
 
+/// A file on a storage: a backup, ISO or container template. Never a guest's disk.
+/// Proxmox takes the slashes in the name as they are.
+pub fn check_volume(volid: &str) -> Res<()> {
+    let ok = volid.len() < 512 && !volid.contains("..") && !volid.contains("//") && !volid.contains("/./")
+        && volid.split_once(':').is_some_and(|(s, name)| {
+            check_id(s).is_ok()
+                && ["backup/", "iso/", "vztmpl/"].iter().any(|t| name.strip_prefix(t).is_some_and(|n| !n.is_empty()))
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-_.:+@~".contains(&b))
+        });
+    ok.then_some(()).ok_or_else(|| "Quorate can't handle a file with that name".into())
+}
+
 pub fn check_upid(s: &str) -> Res<()> {
     let ok = s.starts_with("UPID:") && s.len() < 256 && !s.contains("..")
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b":@!._+~-".contains(&b));
@@ -181,6 +193,9 @@ pub fn check_get(path: &str) -> Res<()> {
     let ok = match seg.as_slice() {
         ["cluster", "resources" | "tasks" | "status" | "nextid" | "backup"] => true,
         ["cluster", "ha", "status", "current"] => true,
+        // What this token itself may do; the query names an ACL path.
+        ["access", "permissions"] => return query.strip_prefix("path=/").is_some_and(|p| p.split('/').all(|s| check_id(s).is_ok()))
+            .then_some(()).ok_or_else(|| "Invalid permission path".into()),
         ["nodes", n, rest @ ..] if name_ok(n) => match rest {
             ["status" | "services" | "network" | "journal" | "tasks" | "rrddata"] => true,
             ["apt", "update"] | ["disks", "list"] => true,
@@ -270,6 +285,12 @@ mod tests {
         assert!(check_id("a/b").is_err() && check_id("..").is_err() && check_id("a?b").is_err());
         assert!(check_upid("UPID:n1:0001:0002:0003:vzdump:100:u@pve!t:").is_ok());
         assert!(check_upid("UPID:n1/../../x").is_err());
+        for ok in ["nfs:backup/vzdump-qemu-100-2026_12_29-02_30_00.vma.zst", "pbs:backup/vm/100/2026-12-29T02:30:00Z", "local:iso/debian-13.iso"] {
+            assert!(check_volume(ok).is_ok(), "{ok}");
+        }
+        for bad in ["local-lvm:vm-100-disk-0", "local:100/vm-100-disk-0.qcow2", "/etc/passwd", "nfs:backup/../x", "nfs:backup/a?b=c", "nfs:backup/%2e", "nfs:backup/", "nfs:backup//x"] {
+            assert!(check_volume(bad).is_err(), "{bad}");
+        }
         assert!(check_option("net0").is_ok() && check_option("scsi1").is_ok());
         for bad in ["vmstate", "skiplock", "force", "digest", "delete", "a=b", "A", ""] {
             assert!(check_option(bad).is_err(), "{bad}");
@@ -303,11 +324,11 @@ mod tests {
 
     #[test]
     fn reads_are_limited_to_what_the_ui_uses() {
-        for ok in ["/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
+        for ok in ["/access/permissions?path=/storage/nfs-backup", "/cluster/resources", "/nodes/n1/tasks?limit=100&vmid=5", "/nodes/n1/qemu/100/agent/network-get-interfaces",
             "/nodes/n1/storage/local-lvm/content?content=backup&vmid=1", "/nodes/n1/tasks/UPID:n1:01:02:03:vzdump:100:u@pve!t:/log?start=0&limit=5000"] {
             assert!(check_get(ok).is_ok(), "{ok}");
         }
-        for bad in ["/nodes/n1/qemu/100/agent/file-read?file=/etc/shadow", "/access/users", "/%2e%2e/%2e%2e/pve2/x", "/.\t./.\n./novnc",
+        for bad in ["/nodes/n1/qemu/100/agent/file-read?file=/etc/shadow", "/access/users", "/access/permissions", "/access/permissions?path=/a&userid=root@pam", "/%2e%2e/%2e%2e/pve2/x", "/.\t./.\n./novnc",
             "/nodes/../cluster/resources", "/nodes/n1/qemu/100/../../x", "cluster/resources", "/cluster/resources/", "/nodes/n1/status?a=%0a", ""] {
             assert!(check_get(bad).is_err(), "{bad}");
         }

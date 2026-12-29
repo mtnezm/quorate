@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { bytes, duration, get, guest, guestPath, invoke, isGuest, running, when, type Resource, type Snapshot } from "./api";
 import { useApi } from "./hooks";
 import { Table, type Col } from "./Table";
-import { Charts, type Run } from "./ui";
+import { Charts, Needs, type Run } from "./ui";
+import { Everything, Volumes, type Volume } from "./Volumes";
 
 export const actions = (r: Resource) => {
   if (!isGuest(r) || r.template) return [];
@@ -100,13 +101,12 @@ export function Snapshots({ r, run, rev }: { r: Resource; run: Run; rev: number 
     {error && <p className="error pad">{error}</p>}{data && <Table rows={data.filter((s) => s.name !== "current")} cols={cols} id={(s) => s.name} empty="No snapshots yet." />}</>;
 }
 
-interface Volume { volid: string; size?: number; ctime?: number; notes?: string; protected?: number; storage: string }
 export function Backups({ r, run, rev, storages }: { r: Resource; run: Run; rev: number; storages: string[] }) {
   const [list, setList] = useState<Volume[]>(), [error, setError] = useState(""), [storage, setStorage] = useState(storages[0] ?? ""), [mode, setMode] = useState("snapshot");
-  const names = storages.join();
+  const names = storages.join(), all = useContext(Everything);
   useEffect(() => {
     let live = true;
-    Promise.allSettled(storages.map(async (s) => (await get<Omit<Volume, "storage">[]>(r.cluster, `/nodes/${r.node}/storage/${s}/content?content=backup&vmid=${r.vmid}`)).map((v) => ({ ...v, storage: s })))).then((all) => {
+    Promise.allSettled(storages.map((s) => get<Volume[]>(r.cluster, `/nodes/${r.node}/storage/${s}/content?content=backup&vmid=${r.vmid}`))).then((all) => {
       if (!live) return;
       setList(all.flatMap((x) => (x.status === "fulfilled" ? x.value : [])));
       setError(all.flatMap((x, i) => (x.status === "rejected" ? [`${storages[i]}: ${x.reason}`] : [])).join("; "));
@@ -118,7 +118,9 @@ export function Backups({ r, run, rev, storages }: { r: Resource; run: Run; rev:
   return <><form className="inline" onSubmit={(e) => { e.preventDefault(); run(`back up to ${storage}`, r, () => invoke("guest_backup", { cluster: r.cluster, node: r.node, vmid: r.vmid, storage, mode }), mode === "snapshot" ? undefined : mode === "stop" ? "The guest is shut down for the backup, then started again." : "The guest is suspended during the backup."); }}>
     <label>Storage <select value={storage} onChange={(e) => setStorage(e.target.value)}>{storages.map((s) => <option key={s}>{s}</option>)}</select></label>
     <label>Mode <select value={mode} onChange={(e) => setMode(e.target.value)}><option value="snapshot">Keep running</option><option value="suspend">Suspend</option><option value="stop">Stop</option></select></label><button className="primary">Back up now</button></form>
-    {error && <p className="error pad">{error}</p>}{list ? <Table rows={list} id={(v) => v.volid} empty="No backups of this guest." cols={[{ name: "Created", value: (v) => -(v.ctime ?? 0), cell: (v) => when(v.ctime) }, { name: "Storage", value: (v) => v.storage }, { name: "Size", value: (v) => v.size ?? 0, cell: (v) => bytes(v.size), right: true }, { name: "Notes", value: (v) => v.notes ?? "" }, { name: "Volume", value: (v) => v.volid }]} /> : <div className="empty">Loading…</div>}</>;
+    {storages.map((s) => <Needs key={s} cluster={r.cluster} path={`/storage/${s}`} priv="Datastore.AllocateSpace" why={`Proxmox leaves out the backups on ${s}.`} />)}
+    <Needs cluster={r.cluster} path={`/vms/${r.vmid}`} priv="VM.Backup" why="Proxmox leaves out this guest's backups." />
+    {error && <p className="error pad">{error}</p>}{list ? <Volumes list={list} withStorage run={run} empty="No backups to show." at={(v) => all.find((x) => x.type === "storage" && x.cluster === r.cluster && x.node === r.node && x.storage === v.volid.split(":")[0])} /> : <div className="empty">Loading…</div>}</>;
 }
 
 export function Clone({ r, run }: { r: Resource; run: Run }) {

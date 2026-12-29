@@ -9,14 +9,16 @@ Not affiliated with Proxmox Server Solutions GmbH.
 - **Tree of everything:** clusters, nodes, guests and storage, with a filter and a `Ctrl+K` palette.
 - **Overview:** what needs attention first: unreachable clusters, offline nodes, full storage, failed tasks.
 - **Consoles:** VM displays, container terminals and node shells. They stay connected while you work elsewhere.
-- **Guests:** power, config editing with a diff before anything is sent, snapshots, backups, clone, migrate.
+- **Guests:** power, config editing with a diff before anything is sent, snapshots, clone, migrate.
+- **Backups:** make, restore (as a new guest or over the old one), protect and delete them.
 - **Nodes:** services, pending updates, disks, network and system log.
 - Backup jobs, HA status, storage contents and live task logs. Close to tray.
 
-Not covered yet: creating or deleting guests, restoring backups, firewall, SDN, Ceph and user management.
+Not covered yet: creating guests from scratch, deleting them, firewall, SDN, Ceph and user management.
 
 ## Install
-Arch Linux: build it with `cd packaging && makepkg -si`. It is tested on Linux only, with Proxmox VE 9.3.
+Arch Linux: [`quorate`](https://aur.archlinux.org/packages/quorate) on the AUR, for example `yay -S quorate`.
+To build a checkout instead: `cd packaging && makepkg -si`. Tested on Linux only, with Proxmox VE 9.3.
 
 ## API token
 Read-only, run on a Proxmox node:
@@ -30,8 +32,10 @@ Then add `quorate@pve!desktop` in the app. Grant more only as you need it:
 | To use | Grant |
 |---|---|
 | Guest actions, config and consoles | `PVEVMAdmin` on `/vms` |
-| Backups and full clones | also `PVEDatastoreUser` on `/storage` |
-| Node shell, system log, services | a role with `Sys.Console`, `Sys.Syslog` and `Sys.Modify` on `/nodes` |
+| Backups (even to see them) and full clones | also `PVEDatastoreUser` on `/storage` |
+| Restoring and cloning guests with a network card | also `PVESDNUser` on `/sdn` |
+| Node shell and system log | `PVESysAdmin` on `/nodes` |
+| Restarting services | a custom role that also has `Sys.Modify`, on `/nodes` |
 
 Consoles need a recent Proxmox VE 9: older versions refuse API tokens there.
 The node shell asks for a login, because only `root@pam` itself gets a direct root shell.
@@ -54,6 +58,7 @@ Self-signed certificates are pinned by SHA-256 fingerprint.
     npm run tauri dev       # the app
     npm run dev             # UI with sample data at http://localhost:1420
     cd src-tauri && cargo test
+    npm run test:ui         # needs Chrome; set CHROME to its path if it is not found
     cd packaging && makepkg -si
 
 Regenerate `THIRD-PARTY-LICENSES.txt` with `python3 scripts/licenses.py` after changing dependencies.

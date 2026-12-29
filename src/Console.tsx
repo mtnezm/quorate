@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { Needs } from "./ui";
 import { openConsole, title, type Resource, type Session } from "./api";
 
 /** Looks like an already open WebSocket to noVNC. Holds data back until noVNC is ready for it. */
@@ -85,8 +86,9 @@ export function Console({ r, visible, onDisconnect }: { r: Resource; visible: bo
 
   useEffect(() => { if (visible) focus.current?.(); }, [visible]);
   return <section className="console" style={{ visibility: visible ? "visible" : "hidden" }} aria-label={`Console of ${title(r)}`} aria-hidden={!visible}>
-    <header><span className={`dot ${phase.is === "open" ? "good" : phase.is === "closed" ? "bad" : ""}`} />{phase.is === "open" ? "Connected" : phase.is === "connecting" ? "Connecting…" : phase.why}
+    <header><span className={`dot ${phase.is === "open" ? "good" : phase.is === "closed" ? "bad" : ""}`} />{phase.is === "open" ? (r.type === "node" ? "Connected. Log in with a Linux account of this node, such as root" : "Connected") : phase.is === "connecting" ? "Connecting…" : phase.why}
       {phase.is === "closed" && <button className="primary" onClick={() => setAttempt((n) => n + 1)}>Reconnect</button>}
       <span className="grow" />{graphical && phase.is === "open" && <button onClick={() => { cad.current?.(); focus.current?.(); }}>Send Ctrl+Alt+Del</button>}<button onClick={onDisconnect}>Disconnect</button></header>
+    {phase.is === "closed" && <Needs cluster={r.cluster} path={r.type === "node" ? `/nodes/${r.node}` : `/vms/${r.vmid}`} priv={r.type === "node" ? "Sys.Console" : "VM.Console"} why="Proxmox refused this console." />}
     <div className="screen" ref={box} /></section>;
 }

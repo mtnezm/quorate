@@ -209,6 +209,54 @@ async fn guest_backup(app: State<'_, App>, cluster: String, node: String, vmid: 
     app.client(&cluster).await?.call(Method::POST, &format!("{}/vzdump", pve::node_path(&node)?), &form).await
 }
 
+/// Only an explicit overwrite sends `force`; otherwise Proxmox refuses an ID that is in use.
+fn restore_form(kind: &str, vmid: u32, volid: String, storage: String, overwrite: bool, unique: bool, start: bool) -> Res<Vec<(&'static str, String)>> {
+    pve::check_volume(&volid)?;
+    let mut form = vec![("vmid", vmid.to_string())];
+    match kind {
+        "qemu" => form.push(("archive", volid)),
+        "lxc" if storage.is_empty() => return Err("Choose a storage for the container".into()),
+        "lxc" => form.extend([("ostemplate", volid), ("restore", "1".into())]),
+        _ => return Err("Invalid guest".into()),
+    }
+    if !storage.is_empty() {
+        pve::check_id(&storage)?;
+        form.push(("storage", storage));
+    }
+    for (key, on) in [("force", overwrite), ("unique", unique && !overwrite), ("start", start)] {
+        if on {
+            form.push((key, "1".into()));
+        }
+    }
+    Ok(form)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn guest_restore(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, volid: String, storage: String, overwrite: bool, unique: bool, start: bool) -> Res<Value> {
+    let form = restore_form(&kind, vmid, volid, storage, overwrite, unique, start)?;
+    app.client(&cluster).await?.call(Method::POST, &format!("{}/{kind}", pve::node_path(&node)?), &form).await
+}
+
+fn volume_path(node: &str, storage: &str, volid: &str) -> Res<String> {
+    pve::check_id(storage)?;
+    pve::check_volume(volid)?;
+    if volid.split(':').next() != Some(storage) {
+        return Err("That file is on another storage".into());
+    }
+    Ok(format!("{}/storage/{storage}/content/{volid}", pve::node_path(node)?))
+}
+
+#[tauri::command]
+async fn volume_delete(app: State<'_, App>, cluster: String, node: String, storage: String, volid: String) -> Res<Value> {
+    app.client(&cluster).await?.call(Method::DELETE, &volume_path(&node, &storage, &volid)?, &[]).await
+}
+
+#[tauri::command]
+async fn volume_protect(app: State<'_, App>, cluster: String, node: String, storage: String, volid: String, on: bool) -> Res<Value> {
+    app.client(&cluster).await?.call(Method::PUT, &volume_path(&node, &storage, &volid)?, &[("protected", u8::from(on).to_string())]).await
+}
+
 #[tauri::command]
 async fn guest_clone(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, newid: u32, name: String, full: bool) -> Res<Value> {
     let path = format!("{}/clone", pve::guest_path(&node, &kind, vmid)?);
@@ -279,7 +327,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             list_clusters, probe, add_cluster, remove_cluster, pve_get, guest_power, guest_migrate, snapshot,
-            guest_config, guest_backup, guest_clone, service_restart, task_stop, console_open, console_send, console_close
+            guest_config, guest_backup, guest_restore, volume_delete, volume_protect, guest_clone, service_restart, task_stop, console_open, console_send, console_close
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Quorate");
@@ -290,5 +338,17 @@ mod tests {
     #[test]
     fn a_backup_never_prunes_older_ones() {
         assert!(super::backup_form(100, "s".into(), "snapshot".into()).contains(&("remove", "0".into())));
+    }
+
+    #[test]
+    fn restore_only_overwrites_when_told_to() {
+        let f = |kind, storage: &str, over| super::restore_form(kind, 120, "nfs:backup/x".into(), storage.into(), over, true, false);
+        let has = |v: &[(&str, String)], k| v.iter().any(|(a, _)| *a == k);
+        let new = f("qemu", "", false).unwrap();
+        assert!(!has(&new, "force") && has(&new, "unique") && !has(&new, "storage") && !has(&new, "start"));
+        let over = f("lxc", "ssd", true).unwrap();
+        assert!(has(&over, "force") && !has(&over, "unique") && has(&over, "restore"));
+        assert!(f("lxc", "", false).is_err(), "Proxmox would silently use the storage called local");
+        assert!(super::volume_path("n1", "other", "nfs:backup/x").is_err());
     }
 }

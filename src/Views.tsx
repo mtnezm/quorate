@@ -3,7 +3,8 @@ import { bytes, duration, frac, invoke, isGuest, key, running, title, when, type
 import { actions, power } from "./Guest";
 import { useApi, type State } from "./hooks";
 import { Table, type Col } from "./Table";
-import { ApiTable, Bar, Charts, Status, type OpenLog, type Run } from "./ui";
+import { ApiTable, Bar, Charts, Needs, Status, type OpenLog, type Run } from "./ui";
+import { Volumes, type Volume } from "./Volumes";
 
 export const cpuText = (r: Resource) => `${((r.cpu ?? 0) * 100).toFixed(0)}% of ${r.maxcpu ?? "?"}`;
 const pair = (a?: number, b?: number) => `${bytes(a)} / ${bytes(b)}`;
@@ -61,8 +62,12 @@ export const Disks = ({ r }: { r: Resource }) => <ApiTable<Any> cluster={r.clust
 export const Network = ({ r }: { r: Resource }) => <ApiTable<Any> cluster={r.cluster} path={`/nodes/${r.node}/network`} ms={60000} id={(x) => String(x.iface)} empty="No interfaces." cols={[{ name: "Interface", value: (x) => x.iface ?? "", cell: (x) => <b>{x.iface}</b> }, s("Type", "type"), { name: "Active", value: (x) => (x.active ? "yes" : "no"), cell: (x) => <Status s={x.active ? "yes" : "no"} /> }, { name: "Address", value: (x) => x.cidr ?? x.address ?? "" }, s("Gateway", "gateway"), { name: "Ports", value: (x) => x.bridge_ports ?? x.slaves ?? "" }, s("Comment", "comments")]} />;
 export function Journal({ r }: { r: Resource }) {
   const { data, error } = useApi<string[]>(r.cluster, `/nodes/${r.node}/journal?lastentries=500`, 5000);
-  return <>{error && <p className="error pad">{error}</p>}<pre className="journal">{data?.filter((l) => !/^s=[0-9a-f]+;/.test(l)).reverse().join("\n")}</pre></>; // newest first; the API adds cursor lines
+  return <><Needs cluster={r.cluster} path={`/nodes/${r.node}`} priv="Sys.Syslog" why="Proxmox won't show the system log." />{error && <p className="error pad">{error}</p>}<pre className="journal">{data?.filter((l) => !/^s=[0-9a-f]+;/.test(l)).reverse().join("\n")}</pre></>; // newest first; the API adds cursor lines
 }
 
-export const Storage = ({ r }: { r: Resource }) => <><div className="pad"><Bar v={frac(r.disk, r.maxdisk)} text={`${pair(r.disk, r.maxdisk)} used`} /><p className="muted">{r.plugintype}{r.shared ? ", shared between nodes" : ""}. Holds {r.content?.split(",").join(", ")}.</p></div>
-  <ApiTable<Any> cluster={r.cluster} path={`/nodes/${r.node}/storage/${r.storage}/content`} ms={60000} id={(x) => String(x.volid)} empty="This storage is empty." cols={[{ name: "Volume", value: (x) => String(x.volid).split(":").slice(1).join(":") }, s("Kind", "content"), s("Guest", "vmid"), { name: "Size", value: (x) => x.size ?? 0, cell: (x) => bytes(Number(x.size)), right: true }, { name: "Created", value: (x) => x.ctime ?? 0, cell: (x) => when(x.ctime as number) }]} /></>;
+export function Storage({ r, run, rev }: { r: Resource; run: Run; rev: number }) {
+  const { data, error } = useApi<Volume[]>(r.cluster, `/nodes/${r.node}/storage/${r.storage}/content`, 60000, rev);
+  return <><div className="pad"><Bar v={frac(r.disk, r.maxdisk)} text={`${pair(r.disk, r.maxdisk)} used`} /><p className="muted">{r.plugintype}{r.shared ? ", shared between nodes" : ""}. Holds {r.content?.split(",").join(", ")}.</p></div>
+    {r.content?.split(",").includes("backup") && <Needs cluster={r.cluster} path={`/storage/${r.storage}`} priv="Datastore.AllocateSpace" why="Proxmox leaves backups out of this list." />}
+    {error && <p className="error pad">{error}</p>}{data ? <Volumes list={data} at={() => r} run={run} empty="Nothing to show here." /> : !error && <div className="empty">Loading…</div>}</>;
+}

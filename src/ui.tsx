@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from "react";
+import { Component, createContext, useContext, type ReactNode } from "react";
 import { bytes, duration, when, type Resource, type Task } from "./api";
 import { useApi } from "./hooks";
 import { Table, type Col } from "./Table";
@@ -17,6 +17,18 @@ export class Guard extends Component<{ children: ReactNode }, { error?: Error }>
   static getDerivedStateFromError(error: Error) { return { error }; }
   render() { return this.state.error ? <div className="empty"><p className="error">This view could not be shown: {this.state.error.message}</p></div> : this.props.children; }
 }
+
+/** Shows the fix when the token lacks a privilege. Proxmox often just leaves things out instead of saying so. */
+const ROLES: Record<string, { at: string; role: string }> = { "Sys.Console": { at: "/nodes", role: "PVESysAdmin" }, "Sys.Syslog": { at: "/nodes", role: "PVESysAdmin" }, "Datastore.AllocateSpace": { at: "/storage", role: "PVEDatastoreUser" }, "VM.Backup": { at: "/vms", role: "PVEVMAdmin" }, "SDN.Use": { at: "/sdn", role: "PVESDNUser" }, "VM.Console": { at: "/vms", role: "PVEVMAdmin" } };
+export function Needs({ cluster, path, priv, why }: { cluster: string; path: string; priv: string; why: string }) {
+  const { data } = useApi<Record<string, Record<string, number>>>(cluster, `/access/permissions?path=${path}`, 10000);
+  const user = useContext(TokenIds)[cluster]?.split("!")[0] ?? "USER";
+  // Older servers may not answer this; then say nothing rather than guess.
+  if (!data || typeof data !== "object" || Object.values(data).some((p) => priv in p)) return null;
+  const { at, role } = ROLES[priv];
+  return <div className="notice needs" role="note"><p>{why} This token does not have <b>{priv}</b> on {path}. To grant it, run this on a Proxmox node:</p><code>pveum acl modify {at} --users {user} --roles {role}</code><small>If the token has "Privilege Separation" on, grant the role to the token too, with --tokens.</small></div>;
+}
+export const TokenIds = createContext<Record<string, string>>({});
 
 /** A table filled from one API path. */
 export function ApiTable<T>({ cluster, path, cols, id, empty, ms, rev, onOpen, pick }: { cluster: string; path: string; cols: Col<T>[]; id: (r: T) => string; empty: string; ms?: number; rev?: number; onOpen?: (r: T) => void; pick?: (r: T) => boolean }) {

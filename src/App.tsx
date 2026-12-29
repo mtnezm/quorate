@@ -6,7 +6,8 @@ import { actions, Backups, Clone, Config, Migrate, power, Snapshots, Summary } f
 import { useCluster, usePoll, type State } from "./hooks";
 import { Table } from "./Table";
 import { Tree } from "./Tree";
-import { Guard, Status, taskCols, Tasks, type LogRef, type Run } from "./ui";
+import { Guard, TokenIds, Status, taskCols, Tasks, type LogRef, type Run } from "./ui";
+import { Everything } from "./Volumes";
 import { Disks, Guests, Ha, Jobs, Journal, Network, NodeSummary, Overview, Services, Storage, Updates } from "./Views";
 
 function Poller(p: { c: Cluster; onState: (id: string, s: State) => void; refresh: number }) { useCluster(p.c, p.onState, p.refresh); return null; }
@@ -103,7 +104,7 @@ export default function App() {
     }
     switch (tab) {
       case "Summary": return r.type === "node" ? <NodeSummary r={r} /> : <Summary r={r} />;
-      case "Contents": return <Storage r={r} />;
+      case "Contents": return <Storage r={r} run={run} rev={rev} />;
       case "Services": return <Services r={r} run={run} rev={rev} />;
       case "Updates": return <Updates r={r} />;
       case "Disks": return <Disks r={r} />;
@@ -120,7 +121,7 @@ export default function App() {
   };
   // Consoles stay connected while hidden. Ones whose guest vanished from the list keep their last known resource.
   const live = sessions.flatMap((k) => { const x = byKey.get(k); return x ? [{ k, x }] : []; });
-  return <div className="app">
+  return <TokenIds.Provider value={Object.fromEntries(clusters.map((c) => [c.id, c.token_id]))}><Everything.Provider value={all}><div className="app">
     {clusters.map((c) => <Poller key={c.id} c={c} onState={onState} refresh={rev} />)}
     <nav className="side"><Guard><Tree clusters={clusters} states={states} sel={r || cluster ? sel : ""} sessions={sessions} onOpen={open} filter={filter} setFilter={setFilter} search={search} /></Guard>
       <footer><button onClick={() => setModal("add")}>Add cluster</button><button onClick={() => setModal("palette")}>Commands <kbd>Ctrl K</kbd></button></footer></nav>
@@ -139,5 +140,5 @@ export default function App() {
     {modal === "add" && <AddCluster onClose={() => setModal(undefined)} onAdded={(c) => { setClusters((l) => [...l!, c]); setModal(undefined); setSel(c.id); }} />}
     {modal === "palette" && <Palette commands={commands} onClose={() => setModal(undefined)} />}
     {confirm && <Confirm {...confirm} onClose={() => setConfirm(undefined)} />}
-  </div>;
+  </div></Everything.Provider></TokenIds.Provider>;
 }
