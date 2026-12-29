@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { Needs } from "./ui";
+import { Needs, useSaved } from "./ui";
 import { openConsole, title, type Resource, type Session } from "./api";
 
 /** Looks like an already open WebSocket to noVNC. Holds data back until noVNC is ready for it. */
@@ -21,7 +21,20 @@ class Pipe {
 
 type Phase = { is: "connecting" | "open"; why?: string } | { is: "closed"; why: string };
 
-export function Console({ r, visible, onDisconnect }: { r: Resource; visible: boolean; onDisconnect: () => void }) {
+/** Minutes a console may stay open unseen. For terminals, output counts as activity, so a running job is not cut off. */
+const IDLE: [number, string][] = [[0, "Close when I leave"], [10, "Close after 10 idle minutes"], [60, "Close after 1 idle hour"], [-1, "Keep open"]];
+
+export function Console({ r, visible, onDisconnect, onIdle }: { r: Resource; visible: boolean; onDisconnect: () => void; onIdle: () => void }) {
+  const [idle, setIdle] = useSaved("console-idle", 10), used = useRef(Date.now()), leave = useRef(onIdle);
+  leave.current = onIdle;
+  useEffect(() => {
+    if (visible) used.current = Date.now(); else if (idle === 0) leave.current();
+    const t = setInterval(() => {
+      if (visible && !document.hidden) used.current = Date.now();
+      else if (idle > 0 && Date.now() - used.current > idle * 60000) leave.current();
+    }, 5000);
+    return () => clearInterval(t);
+  }, [visible, idle]);
   const box = useRef<HTMLDivElement>(null), focus = useRef<() => void>(undefined), cad = useRef<() => void>(undefined);
   const [phase, setPhase] = useState<Phase>({ is: "connecting" }), [attempt, setAttempt] = useState(0);
   const graphical = r.type === "qemu";
@@ -68,7 +81,7 @@ export function Console({ r, visible, onDisconnect }: { r: Resource; visible: bo
       });
       term.onData((d) => put(`0:${enc.encode(d).length}:${d}`));
       term.onResize(({ cols, rows }) => put(`1:${cols}:${rows}:`));
-      const s = await openConsole(r, (d) => term.write(new Uint8Array(d)), closed);
+      const s = await openConsole(r, (d) => { used.current = Date.now(); term.write(new Uint8Array(d)); }, closed);
       if (gone) return s.close();
       session = s;
       fit.fit();
@@ -88,7 +101,7 @@ export function Console({ r, visible, onDisconnect }: { r: Resource; visible: bo
   return <section className="console" style={{ visibility: visible ? "visible" : "hidden" }} aria-label={`Console of ${title(r)}`} aria-hidden={!visible}>
     <header><span className={`dot ${phase.is === "open" ? "good" : phase.is === "closed" ? "bad" : ""}`} />{phase.is === "open" ? (r.type === "node" ? "Connected. Log in with a Linux account of this node, such as root" : "Connected") : phase.is === "connecting" ? "Connecting…" : phase.why}
       {phase.is === "closed" && <button className="primary" onClick={() => setAttempt((n) => n + 1)}>Reconnect</button>}
-      <span className="grow" />{graphical && phase.is === "open" && <button onClick={() => { cad.current?.(); focus.current?.(); }}>Send Ctrl+Alt+Del</button>}<button onClick={onDisconnect}>Disconnect</button></header>
+      <span className="grow" />{graphical && phase.is === "open" && <button onClick={() => { cad.current?.(); focus.current?.(); }}>Send Ctrl+Alt+Del</button>}<select aria-label="When this console is not on screen" title="When this console is not on screen" value={idle} onChange={(e) => setIdle(Number(e.target.value))}>{IDLE.map(([m, t]) => <option key={m} value={m}>{t}</option>)}</select><button onClick={onDisconnect}>Disconnect</button></header>
     {phase.is === "closed" && <Needs cluster={r.cluster} path={r.type === "node" ? `/nodes/${r.node}` : `/vms/${r.vmid}`} priv={r.type === "node" ? "Sys.Console" : "VM.Console"} why="Proxmox refused this console." />}
     <div className="screen" ref={box} /></section>;
 }

@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { isGuest, key, title, type Cluster, type Resource } from "./api";
 import type { State } from "./hooks";
 
 interface Row { id: string; depth: number; label: string; hint?: string; dot: string; icon: string; kids: boolean }
 const dot = (r: Resource) => (r.template ? "" : r.status === "running" || r.status === "online" || r.status === "available" ? "good" : r.type === "node" ? "bad" : "");
 
-export function Tree({ clusters, states, sel, sessions, onOpen, filter, setFilter, search }: { clusters: Cluster[]; states: Record<string, State>; sel: string; sessions: string[]; onOpen: (id: string) => void; filter: string; setFilter: (s: string) => void; search: React.RefObject<HTMLInputElement | null> }) {
+export function Tree({ clusters, states, sel, sessions, onOpen, onMenu, filter, setFilter, search }: { clusters: Cluster[]; states: Record<string, State>; sel: string; sessions: string[]; onOpen: (id: string) => void; onMenu: (id: string, e: MouseEvent) => void; filter: string; setFilter: (s: string) => void; search: React.RefObject<HTMLInputElement | null> }) {
   const [shut, setShut] = useState<Set<string>>(new Set()), list = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean), out: Row[] = [];
@@ -38,7 +38,7 @@ export function Tree({ clusters, states, sel, sessions, onOpen, filter, setFilte
     }}>
       {!filter && <button role="treeitem" aria-selected={sel === ""} style={{ paddingLeft: 24 }} onClick={() => onOpen("")}>All clusters</button>}
       {rows.map((r) => <div className="node" key={r.id}>{r.kids && <span className="twist" aria-hidden="true" style={{ left: 4 + r.depth * 14 }} onClick={() => toggle(r.id, !shut.has(r.id))}>{shut.has(r.id) && !filter ? "▸" : "▾"}</span>}
-        <button role="treeitem" data-id={r.id} aria-level={r.depth + 1} aria-selected={sel === r.id} aria-expanded={r.kids ? !shut.has(r.id) : undefined} style={{ paddingLeft: 24 + r.depth * 14 }} onClick={() => onOpen(r.id)}>
+        <button role="treeitem" data-id={r.id} aria-level={r.depth + 1} aria-selected={sel === r.id} aria-expanded={r.kids ? !shut.has(r.id) : undefined} style={{ paddingLeft: 24 + r.depth * 14 }} onClick={() => onOpen(r.id)} onContextMenu={(e) => onMenu(r.id, e)}>
           <span className={`dot ${r.dot}`} />{r.icon && <span className="icon" aria-hidden="true">{r.icon}</span>}<span className="label">{r.label}</span>{sessions.includes(r.id) && <span className="live" title="Console open">›_</span>}{r.hint && <small>{r.hint}</small>}</button></div>)}
       {filter && !rows.length && <p className="muted pad">Nothing matches.</p>}</div></>;
 }

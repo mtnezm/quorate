@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type MouseEvent } from "react";
 import { bytes, duration, frac, invoke, isGuest, key, running, title, when, type Cluster, type Resource } from "./api";
 import { actions, power } from "./Guest";
 import { useApi, type State } from "./hooks";
@@ -38,11 +38,11 @@ function Quorum({ c }: { c: Cluster }) {
   return <small>{!data ? "" : !q ? "single node" : q.quorate ? `quorate, ${q.nodes} nodes` : <span className="error">no quorum</span>}</small>;
 }
 
-export function Guests({ rows, name, open, console: openConsole, run }: { rows: Resource[]; name: (id: string) => string; open: (k: string) => void; console: (r: Resource) => void; run: Run }) {
+export function Guests({ rows, name, open, console: openConsole, run, onMenu }: { rows: Resource[]; name: (id: string) => string; open: (k: string) => void; console: (r: Resource) => void; run: Run; onMenu: (r: Resource, e: MouseEvent) => void }) {
   const cols = useMemo<Col<Resource>[]>(() => [{ name: "ID", value: (r) => r.vmid ?? 0 }, { name: "Name", value: title, cell: (r) => <><b>{title(r)}</b>{r.tags?.split(";").filter(Boolean).map((t) => <span className="tag" key={t}>{t}</span>)}</> }, { name: "Status", value: (r) => r.status ?? "", cell: (r) => <Status s={r.template ? "template" : r.status ?? "unknown"} /> }, { name: "Where", value: (r) => `${name(r.cluster)} / ${r.node}` },
     { name: "CPU", value: (r) => r.cpu ?? 0, cell: (r) => <Bar v={r.cpu ?? 0} text={cpuText(r)} /> }, { name: "Memory", value: (r) => frac(r.mem, r.maxmem), cell: (r) => <Bar v={frac(r.mem, r.maxmem)} text={pair(r.mem, r.maxmem)} /> }, { name: "Uptime", value: (r) => r.uptime ?? 0, cell: (r) => duration(r.uptime), right: true },
     { name: "", value: () => 0, right: true, cell: (r) => <span className="rowact" onClick={(e) => e.stopPropagation()}>{r.status === "running" && <button onClick={() => openConsole(r)}>Console</button>}{actions(r).slice(0, 1).map((a) => <button key={a} onClick={() => power(run, r, a)}>{a}</button>)}</span> }], [name, openConsole, run]);
-  return <Table rows={rows} cols={cols} id={key} empty="No guests visible. If you expected some, check the token's permissions." onOpen={(r) => open(key(r))} />;
+  return <Table rows={rows} cols={cols} id={key} empty="No guests visible. If you expected some, check the token's permissions." onOpen={(r) => open(key(r))} onMenu={onMenu} />;
 }
 
 type Any = Record<string, string | number | undefined>;

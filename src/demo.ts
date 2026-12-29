@@ -43,7 +43,8 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
   if (cmd === "guest_restore") { sent(a); if (!a.overwrite && res[a.cluster].some((r) => r.vmid === a.vmid)) throw `500: VM ${a.vmid} already exists`; if (!a.overwrite) res[a.cluster].push(vm(a.vmid, "restored", a.node, a.kind, "stopped")); return start(a, "qmrestore"); }
   if (cmd === "volume_protect") { volumes.find((v) => v.volid === a.volid)!.protected = a.on ? 1 : 0; return null; }
   if (cmd === "volume_delete") { volumes.splice(volumes.findIndex((v) => v.volid === a.volid), 1); return start({ ...a, vmid: "" }, "imgdel"); }
-  if (cmd === "guest_backup") return start(a, "vzdump");
+  if (cmd === "guest_backup") { sent(a); return start(a, "vzdump"); }
+  if (cmd === "guest_delete") { sent(a); const l = res[a.cluster]; l.splice(l.findIndex((r) => r.vmid === a.vmid), 1); return start(a, "qmdestroy"); }
   if (cmd === "guest_clone") return start(a, "qmclone");
   if (cmd === "service_restart") return start({ ...a, vmid: a.service }, "srvrestart");
   if (cmd === "guest_migrate") return start(a, "qmigrate");
@@ -53,10 +54,11 @@ export async function demo(cmd: string, a: any): Promise<unknown> {
   const p: string = a.path;
   if (p === "/cluster/resources") return structuredClone(res[a.cluster]);
   if (p === "/cluster/tasks") return a.cluster === "a" ? tasks.map((t) => (t.endtime > now() ? { ...t, endtime: undefined, status: undefined } : t)) : [];
-  if (p.includes("/rrddata")) return Array.from({ length: 60 }, (_, i) => ({ time: now() - (60 - i) * 60, cpu: 0.3 + 0.2 * Math.sin(i / 6), mem: (4 + Math.sin(i / 11)) * G, netin: 2e5 + 1e5 * Math.sin(i / 5), netout: 9e4 + 5e4 * Math.cos(i / 4), diskread: 5e4, diskwrite: 3e5 + 2e5 * Math.sin(i / 3), iowait: 0.02, maxmem: 8 * G }));
+  if (p.includes("/rrddata")) return Array.from({ length: 60 }, (_, i) => ({ time: now() - (60 - i) * 60, cpu: 0.3 + 0.2 * Math.sin(i / 6), mem: (4 + Math.sin(i / 11)) * G, netin: 2e5 + 1e5 * Math.sin(i / 5), netout: 9e4 + 5e4 * Math.cos(i / 4), diskread: 5e4, diskwrite: 3e5 + 2e5 * Math.sin(i / 3), iowait: 0.02 + 0.015 * Math.sin(i / 4), maxmem: 8 * G, ...(p.includes("/qemu/") || p.includes("/lxc/") ? {} : { loadavg: 6 + 3 * Math.sin(i / 7), rootused: 20 * G, roottotal: 100 * G, swapused: 0.5 * G, swaptotal: 8 * G, pressurecpusome: 4 + 3 * Math.sin(i / 5), pressureiosome: 7 + 5 * Math.cos(i / 6), pressureiofull: 2 + Math.cos(i / 6), pressurememorysome: 0.2, pressurememoryfull: 0.1 }) }));
+  if (p.includes("/vzdump/defaults")) return { "prune-backups": "keep-last=3,keep-weekly=2", "notes-template": "{{guestname}}\\n{{node}}" };
   if (p.endsWith("/snapshot")) return snaps;
   if (p.endsWith("/config")) return config;
-  if (p.startsWith("/access/permissions")) return { [p.split("=")[1]]: a.cluster === "b" ? { "Datastore.Audit": 1 } : { "Datastore.AllocateSpace": 1, "VM.Backup": 1, "VM.Console": 1, "Sys.Console": 1, "Sys.Syslog": 1 } };
+  if (p.startsWith("/access/permissions")) return { [p.split("=")[1]]: a.cluster === "b" ? { "Datastore.Audit": 1 } : { "Datastore.AllocateSpace": 1, "VM.Backup": 1, "VM.Console": 1, "VM.Allocate": 1, "Sys.Console": 1, "Sys.Syslog": 1 } };
   if (p === "/cluster/status") return a.cluster === "a" ? [{ type: "cluster", quorate: 1, nodes: 2 }] : [];
   if (p === "/cluster/ha/status/current") return a.cluster === "b" ? { unexpected: true } : [];
   if (p === "/cluster/nextid") return "120";

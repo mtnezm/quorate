@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { bytes, duration, when, type Resource, type Task } from "./api";
 import { useApi } from "./hooks";
 import { Table, type Col } from "./Table";
@@ -6,6 +6,12 @@ import { Table, type Col } from "./Table";
 export type Run = (label: string, r: Resource, job: () => Promise<unknown>, danger?: string) => void;
 export interface LogRef { cluster: string; node: string; upid: string; title: string }
 export type OpenLog = (l: LogRef) => void;
+
+/** A preference kept in this window's own storage. */
+export function useSaved<T>(name: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => { try { const x = JSON.parse(localStorage.getItem(name) ?? "null"); return typeof x === typeof initial ? x : initial; } catch { return initial; } });
+  return [v, useCallback((x: T) => { setV(x); try { localStorage.setItem(name, JSON.stringify(x)); } catch { /* only lasts until restart */ } }, [name])];
+}
 
 export const Bar = ({ v, text }: { v: number; text: string }) => <span className="bar" title={text}><i style={{ width: `${Math.min(100, v * 100)}%` }} className={v > 0.9 ? "hot" : ""} /><em>{text}</em></span>;
 const GOOD = ["running", "online", "available", "OK", "active", "started", "PASSED", "yes"], NEUTRAL = ["stopped", "template", "running…", "inactive", "dead", "unknown", "UNKNOWN", "no", "paused"];
@@ -19,7 +25,7 @@ export class Guard extends Component<{ children: ReactNode }, { error?: Error }>
 }
 
 /** Shows the fix when the token lacks a privilege. Proxmox often just leaves things out instead of saying so. */
-const ROLES: Record<string, { at: string; role: string }> = { "Sys.Console": { at: "/nodes", role: "PVESysAdmin" }, "Sys.Syslog": { at: "/nodes", role: "PVESysAdmin" }, "Datastore.AllocateSpace": { at: "/storage", role: "PVEDatastoreUser" }, "VM.Backup": { at: "/vms", role: "PVEVMAdmin" }, "SDN.Use": { at: "/sdn", role: "PVESDNUser" }, "VM.Console": { at: "/vms", role: "PVEVMAdmin" } };
+const ROLES: Record<string, { at: string; role: string }> = { "Sys.Console": { at: "/nodes", role: "PVESysAdmin" }, "Sys.Syslog": { at: "/nodes", role: "PVESysAdmin" }, "Datastore.AllocateSpace": { at: "/storage", role: "PVEDatastoreUser" }, "VM.Backup": { at: "/vms", role: "PVEVMAdmin" }, "SDN.Use": { at: "/sdn", role: "PVESDNUser" }, "VM.Console": { at: "/vms", role: "PVEVMAdmin" }, "VM.Allocate": { at: "/vms", role: "PVEVMAdmin" } };
 export function Needs({ cluster, path, priv, why }: { cluster: string; path: string; priv: string; why: string }) {
   const { data } = useApi<Record<string, Record<string, number>>>(cluster, `/access/permissions?path=${path}`, 10000);
   const user = useContext(TokenIds)[cluster]?.split("!")[0] ?? "USER";
@@ -45,23 +51,40 @@ export const taskCols = (clusterName?: (id: string) => string): Col<Task>[] => [
 export const Tasks = ({ r, rev, openLog }: { r: Resource; rev: number; openLog: OpenLog }) =>
   <ApiTable<Task> cluster={r.cluster} path={`/nodes/${r.node}/tasks?limit=100${r.vmid ? `&vmid=${r.vmid}` : ""}`} cols={taskCols()} id={(t) => t.upid} rev={rev} empty="No recent tasks." onOpen={(t) => openLog({ cluster: r.cluster, node: t.node, upid: t.upid, title: `${t.type} ${t.id ?? ""}` })} />;
 
-export interface Point { time: number; cpu?: number; mem?: number; memused?: number; maxmem?: number; memtotal?: number; netin?: number; netout?: number; diskread?: number; diskwrite?: number; iowait?: number }
+type Point = Record<string, number | undefined>;
 const COLORS = ["var(--acc)", "var(--good)"];
-export function Chart({ title, series, now, top }: { title: string; series: { name?: string; points: (number | undefined)[] }[]; now: string; top?: number }) {
-  const max = top ?? Math.max(1, ...series.flatMap((s) => s.points.map((v) => v ?? 0))) * 1.1;
-  return <figure><figcaption>{title}<b>{now}</b></figcaption>
-    <svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label={`${title}, last hour, now ${now}`}>
-      {series.map((s, k) => <polyline key={k} style={{ stroke: COLORS[k] }} points={s.points.flatMap((v, i) => (v == null ? [] : [`${(i / Math.max(1, s.points.length - 1)) * 300},${78 - Math.min(1, v / max) * 76}`])).join(" ")} />)}</svg>
-    {series.length > 1 && <small>{series.map((s, k) => <span key={k}><i className="key" style={{ background: COLORS[k] }} />{s.name} </span>)}</small>}</figure>;
+const pct = (v: number) => `${(v * 100).toFixed(1)}%`, rate = (v: number) => `${bytes(v)}/s`, plain = (v: number) => v.toFixed(2), of100 = (v: number) => `${v.toFixed(1)}%`;
+type Series = [name: string, value: (p: Point) => number | undefined];
+/** Draws nothing for figures this server doesn't report, such as pressure before Proxmox VE 9. */
+export function Chart({ title, series, data, fmt, top, note, hint }: { title: string; series: Series[]; data: Point[]; fmt: (v: number) => string; top?: number; note?: string; hint?: string }) {
+  const [at, setAt] = useState<number>();
+  const lines = series.map(([name, f]) => ({ name, points: data.map((p) => { const v = f(p); return v == null || !isFinite(+v) ? undefined : +v; }) })).filter((l) => l.points.some((v) => v != null));
+  if (!lines.length) return null;
+  const max = top ?? Math.max(1, ...lines.flatMap((l) => l.points.map((v) => v ?? 0))) * 1.1, n = Math.max(1, data.length - 1), i = at === undefined ? undefined : Math.min(at, data.length - 1);
+  const show = (p: (number | undefined)[]) => { const v = i === undefined ? p.findLast((x) => x != null) : p[i]; return v == null ? "–" : fmt(v); };
+  return <figure title={hint}><figcaption>{title}<b>{i === undefined ? note : when(data[i].time)}</b></figcaption>
+    <svg viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label={`${title}: ${lines.map((l) => `${l.name} ${show(l.points)}`).join(", ")}`} onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); setAt(Math.max(0, Math.min(n, Math.round(((e.clientX - b.left) / b.width) * n)))); }} onPointerLeave={() => setAt(undefined)}>
+      {i !== undefined && <line className="cursor" x1={(i / n) * 300} x2={(i / n) * 300} y1={0} y2={80} />}
+      {lines.map((l, k) => <polyline key={l.name} style={{ stroke: COLORS[k] }} points={l.points.flatMap((v, x) => (v == null ? [] : [`${(x / n) * 300},${78 - Math.min(1, v / max) * 76}`])).join(" ")} />)}</svg>
+    <small>{lines.map((l, k) => <span key={l.name}><i className="key" style={{ background: COLORS[k] }} />{l.name} {show(l.points)}</span>)}</small></figure>;
 }
+const part = (a?: number, b?: number) => (a != null && b ? a / b : undefined);
+const FRAMES = ["hour", "day", "week", "month", "year"];
 export function Charts({ r, path }: { r: Resource; path: string }) {
-  const { data = [] } = useApi<Point[]>(r.cluster, `${path}/rrddata?timeframe=hour`, 30000);
-  const last = data.at(-1), rate = (n?: number) => `${bytes(n)}/s`;
-  return <div className="charts">
-    <Chart title="CPU" top={1} series={[{ points: data.map((p) => p.cpu) }]} now={`${((r.cpu ?? 0) * 100).toFixed(1)}% of ${r.maxcpu}`} />
-    <Chart title="Memory" top={1} series={[{ points: data.map((p) => { const u = p.mem ?? p.memused, m = p.maxmem ?? p.memtotal; return u != null && m ? u / m : undefined; }) }]} now={`${bytes(r.mem)} / ${bytes(r.maxmem)}`} />
-    <Chart title="Network" series={[{ name: "in", points: data.map((p) => p.netin) }, { name: "out", points: data.map((p) => p.netout) }]} now={`${rate(last?.netin)} in, ${rate(last?.netout)} out`} />
-    {r.type === "node" ? <Chart title="I/O wait" top={1} series={[{ points: data.map((p) => p.iowait) }]} now={`${((last?.iowait ?? 0) * 100).toFixed(1)}%`} />
-      : <Chart title="Disk" series={[{ name: "read", points: data.map((p) => p.diskread) }, { name: "write", points: data.map((p) => p.diskwrite) }]} now={`${rate(last?.diskread)} read, ${rate(last?.diskwrite)} write`} />}
-  </div>;
+  const [saved, setFrame] = useSaved("chart-frame", "hour"), frame = FRAMES.includes(saved) ? saved : "hour", node = r.type === "node";
+  const { data: raw, error } = useApi<Point[]>(r.cluster, `${path}/rrddata?timeframe=${frame}`, frame === "hour" ? 30000 : 300000);
+  const data = Array.isArray(raw) ? raw : [], c = { data };
+  const wait = "Share of time that work was held up waiting for this. Some: at least one task waited. All: every task waited at once.";
+  return <><div className="frames" role="group" aria-label="Time range">{FRAMES.map((f) => <button key={f} aria-pressed={f === frame} onClick={() => setFrame(f)}>{f}</button>)}</div>
+    {error && <p className="error">{error}</p>}{!raw && !error && <p className="muted">Loading…</p>}<div className="charts">
+    <Chart {...c} title="CPU" top={1} fmt={pct} note={`${r.maxcpu} CPUs`} series={[["used", (p) => p.cpu], ...(node ? [["I/O wait", (p) => p.iowait] as Series] : [])]} />
+    {node && <Chart {...c} title="Load average" fmt={plain} note={`${r.maxcpu} CPUs`} series={[["load", (p) => p.loadavg]]} />}
+    <Chart {...c} title="Memory" top={1} fmt={pct} note={`${bytes(r.mem)} / ${bytes(r.maxmem)}`} series={[["used", (p) => part(p.mem ?? p.memused, p.maxmem ?? p.memtotal)], ...(node ? [["ZFS cache", (p) => (p.arcsize ? part(p.arcsize, p.memtotal) : undefined)] as Series] : [])]} />
+    <Chart {...c} title="Network" fmt={rate} series={[["in", (p) => p.netin], ["out", (p) => p.netout]]} />
+    {node ? <Chart {...c} title="Root disk and swap" top={1} fmt={pct} series={[["root disk", (p) => part(p.rootused, p.roottotal)], ["swap", (p) => part(p.swapused, p.swaptotal)]]} />
+      : <Chart {...c} title="Disk" fmt={rate} series={[["read", (p) => p.diskread], ["write", (p) => p.diskwrite]]} />}
+    <Chart {...c} title="CPU pressure" hint={wait} fmt={of100} series={[["some", (p) => p.pressurecpusome]]} />
+    <Chart {...c} title="I/O pressure" hint={wait} fmt={of100} series={[["some", (p) => p.pressureiosome], ["all", (p) => p.pressureiofull]]} />
+    <Chart {...c} title="Memory pressure" hint={wait} fmt={of100} series={[["some", (p) => p.pressurememorysome], ["all", (p) => p.pressurememoryfull]]} />
+  </div></>;
 }

@@ -1,36 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { get, invoke, isGuest, key, running, title, type Cluster, type Resource, type Task } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { invoke, isGuest, key, running, title, type Cluster, type Resource, type Task } from "./api";
 import { Console } from "./Console";
 import { AddCluster, Confirm, Palette, type Command } from "./Dialogs";
+import { Dock } from "./Dock";
+import { BackupNow, cantDelete, DeleteGuest } from "./GuestDialogs";
+import { Menu, menuAt, type At, type Item } from "./Menu";
 import { actions, Backups, Clone, Config, Migrate, power, Snapshots, Summary } from "./Guest";
-import { useCluster, usePoll, type State } from "./hooks";
+import { useCluster, type State } from "./hooks";
 import { Table } from "./Table";
 import { Tree } from "./Tree";
-import { Guard, TokenIds, Status, taskCols, Tasks, type LogRef, type Run } from "./ui";
+import { Guard, TokenIds, Status, taskCols, Tasks, useSaved, type LogRef, type Run } from "./ui";
 import { Everything } from "./Volumes";
 import { Disks, Guests, Ha, Jobs, Journal, Network, NodeSummary, Overview, Services, Storage, Updates } from "./Views";
 
 function Poller(p: { c: Cluster; onState: (id: string, s: State) => void; refresh: number }) { useCluster(p.c, p.onState, p.refresh); return null; }
-
-function Log({ log, onClose, onDone, run }: { log: LogRef; onClose: () => void; onDone: () => void; run: Run }) {
-  const [lines, setLines] = useState<string[]>([]), [status, setStatus] = useState<string>(), [error, setError] = useState("");
-  const pre = useRef<HTMLPreElement>(null), done = useRef(false);
-  usePoll(async () => {
-    if (done.current) return;
-    const base = `/nodes/${log.node}/tasks/${log.upid}`;
-    try {
-      // Status first, so the log read after it is complete once the task has ended.
-      const s = await get<{ status: string; exitstatus?: string }>(log.cluster, `${base}/status`);
-      const l = await get<{ n: number; t: string }[]>(log.cluster, `${base}/log?start=0&limit=5000`);
-      setLines(l.map((x) => x.t)); setError("");
-      if (s.status === "stopped") { done.current = true; setStatus(s.exitstatus ?? "stopped"); onDone(); }
-    } catch (e) { setError(String(e)); }
-  }, 1200, [log.upid]);
-  useEffect(() => { pre.current?.scrollTo(0, pre.current.scrollHeight); }, [lines]);
-  return <section className="dock" aria-label="Task log"><header><b>{log.title}</b><Status s={status} /><span className="grow" />
-    {!status && <button className="danger" onClick={() => run("cancel task", { id: log.upid, type: "task", cluster: log.cluster, node: log.node, name: log.title }, () => invoke("task_stop", { cluster: log.cluster, node: log.node, upid: log.upid }), "Work done so far may be left incomplete.")}>Cancel task</button>}
-    <button aria-label="Close log" onClick={onClose}>✕</button></header>{error && <p className="error">{error}</p>}<pre ref={pre}>{lines.join("\n")}</pre></section>;
-}
 
 const TABS: Record<string, string[]> = { fleet: ["Overview", "Guests", "Tasks"], cluster: ["Overview", "Guests", "Tasks", "Backup jobs", "HA"], node: ["Summary", "Shell", "Guests", "Services", "Updates", "Disks", "Network", "System log", "Tasks"], storage: ["Contents"], guest: ["Summary", "Console", "Config", "Snapshots", "Backups", "Clone", "Migrate", "Tasks"], template: ["Summary", "Config", "Clone", "Backups", "Tasks"] };
 const isConsole = (t: string) => t === "Console" || t === "Shell";
@@ -40,12 +23,19 @@ export default function App() {
   const [sel, setSel] = useState(""), [tabs, setTabs] = useState<Record<string, string>>({}), [sessions, setSessions] = useState<string[]>([]);
   const [filter, setFilter] = useState(""), [log, setLog] = useState<LogRef>(), [rev, setRev] = useState(0), [error, setError] = useState("");
   const [modal, setModal] = useState<"add" | "palette">(), [confirm, setConfirm] = useState<{ title: string; text: string; ok: string; onOk: () => void }>();
+  const [logOpen, setLogOpen] = useSaved("log-open", true), [menu, setMenu] = useState<{ at: At; k: string }>(), [ask, setAsk] = useState<{ what: "backup" | "delete"; r: Resource }>();
+  const openLog = useCallback((l: LogRef) => { setLog(l); setLogOpen(true); }, [setLogOpen]);
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => { invoke<Cluster[]>("list_clusters").then(setClusters, (e) => { setClusters([]); setError(String(e)); }); }, []);
   const onState = useCallback((id: string, s: State) => setStates((p) => ({ ...p, [id]: s })), []);
   const bump = useCallback(() => setRev((n) => n + 1), []);
-  const overlay = !!modal || !!confirm;
+  const overlay = !!modal || !!confirm || !!ask || !!menu;
+  // The web view's own menu (Reload, Back…) makes no sense here, except to copy and paste.
+  useEffect(() => {
+    const f = (e: globalThis.MouseEvent) => { if (!(e.target as HTMLElement).closest?.("input, textarea, .console") && !getSelection()?.toString()) e.preventDefault(); };
+    addEventListener("contextmenu", f); return () => removeEventListener("contextmenu", f);
+  }, []);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
@@ -69,6 +59,9 @@ export default function App() {
   const openConsole = useCallback((x: Resource) => go(key(x), x.type === "node" ? "Shell" : "Console"), [go]);
   const disconnect = (k: string) => { setSessions((s) => s.filter((x) => x !== k)); setTabs((p) => ({ ...p, [k]: "Summary" })); };
 
+  // Closed for being idle. The tab stays where it was and offers to reconnect.
+  const idle = (k: string) => setSessions((s) => s.filter((x) => x !== k));
+
   const run: Run = useCallback((label, x, job, danger) => {
     const what = `${label}: ${title(x)} (${[name(x.cluster), x.node !== title(x) && x.node, x.vmid].filter(Boolean).join(" / ")})`;
     const start = async () => {
@@ -84,6 +77,7 @@ export default function App() {
     ...all.map((x) => ({ label: title(x), hint: `open · ${name(x.cluster)} / ${x.node}${x.vmid ? ` / ${x.vmid}` : ""}`, run: () => go(key(x)) })),
     ...all.filter((x) => !x.template && running(x) && (isGuest(x) || x.type === "node")).map((x) => ({ label: `${x.type === "node" ? "shell" : "console"} ${title(x)}`, hint: name(x.cluster), run: () => openConsole(x) })),
     ...all.flatMap((x) => actions(x).map((a) => ({ label: `${a} ${title(x)}`, hint: `${name(x.cluster)} / ${x.node} / ${x.vmid}`, run: () => power(run, x, a) }))),
+    ...all.filter(isGuest).flatMap((x) => [{ label: `back up ${title(x)}`, hint: `${name(x.cluster)} / ${x.node} / ${x.vmid}`, run: () => setAsk({ what: "backup", r: x }) }, ...(cantDelete(x) ? [] : [{ label: `delete ${title(x)}`, hint: `${name(x.cluster)} / ${x.node} / ${x.vmid}`, run: () => setAsk({ what: "delete", r: x }) }])]),
     ...(clusters ?? []).map((c) => ({ label: c.name, hint: "cluster", run: () => go(c.id) })), { label: "Add cluster", hint: "settings", run: () => setModal("add") },
   ], [modal, all, clusters, name, run, go, openConsole]);
 
@@ -91,14 +85,29 @@ export default function App() {
   const remove = (c: Cluster) => setConfirm({ title: `Remove ${c.name}?`, text: "Quorate forgets this cluster and deletes its token from your keyring. Nothing changes on the server.", ok: "Remove", onOk: () => invoke("remove_cluster", { id: c.id }).then(() => { setSel(""); setSessions((s) => s.filter((k) => !k.startsWith(`${c.id}/`))); setClusters((l) => l!.filter((x) => x.id !== c.id)); setStates(({ [c.id]: _, ...rest }) => rest); }, (e) => setError(String(e))) });
   const guests = all.filter((x) => isGuest(x) && scope.some((c) => c.id === x.cluster) && (!r || x.node === r.node && x.cluster === r.cluster));
   const tasks = scope.flatMap((c) => states[c.id]?.tasks ?? []);
+  const newest = clusters.flatMap((c) => states[c.id]?.tasks ?? []).reduce<Task | undefined>((a, t) => (!a || t.starttime > a.starttime ? t : a), undefined);
   const peers = r ? all.filter((n) => n.type === "node" && n.cluster === r.cluster && n.status === "online" && n.node !== r.node).map((n) => n.node!) : [];
-  const stores = r ? all.filter((x) => x.type === "storage" && x.cluster === r.cluster && x.node === r.node && x.content?.split(",").includes("backup")).map((x) => x.storage!) : [];
+  const storesOf = (g: Resource) => all.filter((x) => x.type === "storage" && x.cluster === g.cluster && x.node === g.node && x.content?.split(",").includes("backup"));
+  const onMenu = (k: string, e: MouseEvent) => setMenu({ at: menuAt(e), k });
+  const items = (k: string): Item[] => {
+    const x = byKey.get(k), c = clusters.find((c) => c.id === k), tabsFor = (l: string[]) => l.map((t) => ({ label: t, run: () => go(k, t) }));
+    if (c) return [...tabsFor(TABS.cluster), null, { label: "Remove from Quorate…", danger: true, run: () => remove(c) }];
+    if (!x) return [];
+    if (x.type === "node") return tabsFor(TABS.node.filter((t) => t !== "Shell" || running(x)));
+    if (!isGuest(x)) return [{ label: "Open", run: () => go(k) }];
+    const no = cantDelete(x);
+    return [{ label: "Open", run: () => go(k) }, ...(running(x) ? [{ label: "Console", run: () => openConsole(x) }] : []), null,
+      ...(x.template ? [] : [...actions(x).map((a) => ({ label: `${a[0].toUpperCase()}${a.slice(1)}${a === "start" || a === "resume" ? "" : "…"}`, danger: a === "stop" || a === "reset", run: () => power(run, x, a) })), null]),
+      { label: "Back up now…", disabled: storesOf(x).length ? undefined : `No storage on ${x.node} accepts backups`, run: () => setAsk({ what: "backup", r: x }) },
+      ...tabsFor(TABS[x.template ? "template" : "guest"].filter((t) => ["Config", "Snapshots", "Backups", "Clone", "Migrate"].includes(t))), null,
+      { label: no ? `Delete (${no.toLowerCase()})` : "Delete…", danger: true, disabled: no || undefined, run: () => setAsk({ what: "delete", r: x }) }];
+  };
 
   const panel = () => {
-    if (tab === "Guests") return <Guests rows={guests} name={name} open={open} console={openConsole} run={run} />;
+    if (tab === "Guests") return <Guests rows={guests} name={name} open={open} console={openConsole} run={run} onMenu={(x, e) => onMenu(key(x), e)} />;
     if (!r) switch (tab) {
-      case "Overview": return <Overview clusters={scope} states={states} open={open} openLog={setLog} />;
-      case "Tasks": return <Table<Task> rows={tasks} cols={taskCols(name)} id={(t) => t.cluster + t.upid} empty="No recent tasks." onOpen={(t) => setLog({ ...t, title: `${t.type} ${t.id ?? ""} (${name(t.cluster)})` })} />;
+      case "Overview": return <Overview clusters={scope} states={states} open={open} openLog={openLog} />;
+      case "Tasks": return <Table<Task> rows={tasks} cols={taskCols(name)} id={(t) => t.cluster + t.upid} empty="No recent tasks." onOpen={(t) => openLog({ ...t, title: `${t.type} ${t.id ?? ""} (${name(t.cluster)})` })} />;
       case "Backup jobs": return <Jobs c={sel} />;
       default: return <Ha c={sel} />;
     }
@@ -110,35 +119,40 @@ export default function App() {
       case "Disks": return <Disks r={r} />;
       case "Network": return <Network r={r} />;
       case "System log": return <Journal r={r} />;
-      case "Tasks": return <Tasks r={r} rev={rev} openLog={setLog} />;
+      case "Tasks": return <Tasks r={r} rev={rev} openLog={openLog} />;
       case "Config": return <Config r={r} run={run} rev={0} />;
       case "Snapshots": return <Snapshots r={r} run={run} rev={rev} />;
-      case "Backups": return <Backups r={r} run={run} rev={rev} storages={stores} />;
+      case "Backups": return <Backups r={r} run={run} rev={rev} storages={storesOf(r).map((x) => x.storage!)} onBackup={() => setAsk({ what: "backup", r })} />;
       case "Clone": return <Clone r={r} run={run} />;
       case "Migrate": return <Migrate r={r} run={run} nodes={peers} />;
     }
-    return running(r) || sessions.includes(sel) ? null : <div className="empty"><p>{title(r)} is {r.status}.</p>{actions(r).includes("start") && <button className="primary" onClick={() => power(run, r, "start")}>Start it</button>}</div>;
+    if (sessions.includes(sel)) return null;
+    return running(r) ? <div className="empty"><p>This console was closed while you were elsewhere.</p><button className="primary" onClick={() => go(sel, tab)}>Reconnect</button></div> : <div className="empty"><p>{title(r)} is {r.status}.</p>{actions(r).includes("start") && <button className="primary" onClick={() => power(run, r, "start")}>Start it</button>}</div>;
   };
   // Consoles stay connected while hidden. Ones whose guest vanished from the list keep their last known resource.
   const live = sessions.flatMap((k) => { const x = byKey.get(k); return x ? [{ k, x }] : []; });
   return <TokenIds.Provider value={Object.fromEntries(clusters.map((c) => [c.id, c.token_id]))}><Everything.Provider value={all}><div className="app">
     {clusters.map((c) => <Poller key={c.id} c={c} onState={onState} refresh={rev} />)}
-    <nav className="side"><Guard><Tree clusters={clusters} states={states} sel={r || cluster ? sel : ""} sessions={sessions} onOpen={open} filter={filter} setFilter={setFilter} search={search} /></Guard>
+    <nav className="side"><Guard><Tree clusters={clusters} states={states} sel={r || cluster ? sel : ""} sessions={sessions} onOpen={open} onMenu={onMenu} filter={filter} setFilter={setFilter} search={search} /></Guard>
       <footer><button onClick={() => setModal("add")}>Add cluster</button><button onClick={() => setModal("palette")}>Commands <kbd>Ctrl K</kbd></button></footer></nav>
     <main>
       <header className="top"><div><h1>{r ? title(r) : cluster?.name ?? "All clusters"}</h1><small>{r ? <>{name(r.cluster)} / {r.node}{r.vmid ? ` / ${r.type === "qemu" ? "VM" : "CT"} ${r.vmid}` : ""}</> : cluster?.url ?? `${clusters.length} connected`}</small></div>
         {r && <Status s={r.template ? "template" : r.status ?? "unknown"} />}<span className="grow" />
         {r && actions(r).map((a) => <button key={a} className={`cap ${a === "stop" || a === "reset" ? "danger" : a === "start" || a === "resume" ? "primary" : ""}`} onClick={() => power(run, r, a)}>{a}</button>)}
+        {r && isGuest(r) && !cantDelete(r) && <button className="danger" onClick={() => setAsk({ what: "delete", r })}>Delete…</button>}
         {cluster && <button className="danger" onClick={() => remove(cluster)}>Remove cluster</button>}</header>
       {clusters.length > 0 && <nav className="tabs" aria-label="Sections">{list.map((t) => <button key={t} aria-current={t === tab} onClick={() => go(r || cluster ? sel : "", isConsole(t) && !(r && running(r)) ? undefined : t)} disabled={isConsole(t) && !(r && running(r)) && !sessions.includes(sel)}>{t}</button>)}</nav>}
       {error && <div className="banner" role="alert">{error}<button aria-label="Dismiss" onClick={() => setError("")}>✕</button></div>}
       {(r || cluster) && scope.filter((c) => c.id === (r?.cluster ?? sel) && states[c.id]?.error).map((c) => <div className="banner" key={c.id}>{c.name}: {states[c.id].error}{states[c.id].resources.length > 0 && " (showing the last known data)"}</div>)}
       <div className="work"><div className="panel" key={`${sel}|${tab}`}>{clusters.length ? <Guard>{panel()}</Guard> : <div className="empty"><p>Connect to a Proxmox VE cluster to get started.</p><button className="primary" onClick={() => setModal("add")}>Add cluster</button></div>}</div>
-        {live.map(({ k, x }) => <Console key={k} r={x} visible={k === sel && isConsole(tab)} onDisconnect={() => disconnect(k)} />)}</div>
-      {log && <Log key={log.upid} log={log} run={run} onDone={bump} onClose={() => setLog(undefined)} />}
+        {live.map(({ k, x }) => <Console key={k} r={x} visible={k === sel && isConsole(tab)} onDisconnect={() => disconnect(k)} onIdle={() => idle(k)} />)}</div>
+      {clusters.length > 0 && <Dock log={log} latest={newest} open={logOpen} setOpen={setLogOpen} openLog={openLog} run={run} onDone={bump} />}
     </main>
     {modal === "add" && <AddCluster onClose={() => setModal(undefined)} onAdded={(c) => { setClusters((l) => [...l!, c]); setModal(undefined); setSel(c.id); }} />}
     {modal === "palette" && <Palette commands={commands} onClose={() => setModal(undefined)} />}
+    {menu && <Menu at={menu.at} title={title(byKey.get(menu.k) ?? { id: menu.k, type: "cluster", cluster: menu.k, name: name(menu.k) })} items={items(menu.k)} onClose={() => setMenu(undefined)} />}
+    {ask?.what === "backup" && <BackupNow r={ask.r} stores={storesOf(ask.r)} run={run} onClose={() => setAsk(undefined)} />}
+    {ask?.what === "delete" && <DeleteGuest r={byKey.get(key(ask.r)) ?? ask.r} where={`${name(ask.r.cluster)} / ${ask.r.node}`} run={run} onClose={() => setAsk(undefined)} />}
     {confirm && <Confirm {...confirm} onClose={() => setConfirm(undefined)} />}
   </div></Everything.Provider></TokenIds.Provider>;
 }

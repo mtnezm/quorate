@@ -198,7 +198,7 @@ pub fn check_get(path: &str) -> Res<()> {
             .then_some(()).ok_or_else(|| "Invalid permission path".into()),
         ["nodes", n, rest @ ..] if name_ok(n) => match rest {
             ["status" | "services" | "network" | "journal" | "tasks" | "rrddata"] => true,
-            ["apt", "update"] | ["disks", "list"] => true,
+            ["apt", "update"] | ["disks", "list"] | ["vzdump", "defaults"] => true,
             ["storage", s, "content"] => check_id(s).is_ok(),
             ["tasks", t, "status" | "log"] => check_upid(t).is_ok(),
             ["qemu" | "lxc", id, what @ ..] if id.parse::<u32>().is_ok() => {
@@ -208,7 +208,7 @@ pub fn check_get(path: &str) -> Res<()> {
         },
         _ => false,
     };
-    let query_ok = query.bytes().all(|b| b.is_ascii_alphanumeric() || b"=&-_".contains(&b));
+    let query_ok = query.bytes().all(|b| b.is_ascii_alphanumeric() || b"=&-_.".contains(&b));
     (p.starts_with('/') && ok && query_ok).then_some(()).ok_or_else(|| "Quorate does not read that path".into())
 }
 

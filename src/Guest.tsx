@@ -32,8 +32,8 @@ export const Summary = ({ r }: { r: Resource }) => <div className="pad">
     {r.pool && <><dt>Pool</dt><dd>{r.pool}</dd></>}{r.tags && <><dt>Tags</dt><dd>{r.tags.split(";").join(", ")}</dd></>}</dl></div>;
 
 // One option per line. Only newlines and backslashes need escaping.
-const enc = (v: unknown) => String(v).replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
-const dec = (v: string) => v.replace(/\\([\\n])/g, (_, c) => (c === "n" ? "\n" : "\\"));
+export const enc = (v: unknown) => String(v).replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
+export const dec = (v: string) => v.replace(/\\([\\n])/g, (_, c) => (c === "n" ? "\n" : "\\"));
 const HIDDEN = ["digest", "lock", "parent", "snaptime", "meta", "vmstate", "runningmachine", "runningcpu"];
 export const toText = (c: Record<string, unknown>) => Object.entries(c).filter(([k, v]) => !HIDDEN.includes(k) && typeof v !== "object").sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([k, v]) => `${k}: ${enc(v)}`).join("\n");
 export function parse(text: string): Map<string, string> {
@@ -101,8 +101,8 @@ export function Snapshots({ r, run, rev }: { r: Resource; run: Run; rev: number 
     {error && <p className="error pad">{error}</p>}{data && <Table rows={data.filter((s) => s.name !== "current")} cols={cols} id={(s) => s.name} empty="No snapshots yet." />}</>;
 }
 
-export function Backups({ r, run, rev, storages }: { r: Resource; run: Run; rev: number; storages: string[] }) {
-  const [list, setList] = useState<Volume[]>(), [error, setError] = useState(""), [storage, setStorage] = useState(storages[0] ?? ""), [mode, setMode] = useState("snapshot");
+export function Backups({ r, run, rev, storages, onBackup }: { r: Resource; run: Run; rev: number; storages: string[]; onBackup: () => void }) {
+  const [list, setList] = useState<Volume[]>(), [error, setError] = useState("");
   const names = storages.join(), all = useContext(Everything);
   useEffect(() => {
     let live = true;
@@ -115,9 +115,7 @@ export function Backups({ r, run, rev, storages }: { r: Resource; run: Run; rev:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r.cluster, r.id, r.node, names, rev]);
   if (!storages.length) return <div className="empty">No storage on {r.node} accepts backups.</div>;
-  return <><form className="inline" onSubmit={(e) => { e.preventDefault(); run(`back up to ${storage}`, r, () => invoke("guest_backup", { cluster: r.cluster, node: r.node, vmid: r.vmid, storage, mode }), mode === "snapshot" ? undefined : mode === "stop" ? "The guest is shut down for the backup, then started again." : "The guest is suspended during the backup."); }}>
-    <label>Storage <select value={storage} onChange={(e) => setStorage(e.target.value)}>{storages.map((s) => <option key={s}>{s}</option>)}</select></label>
-    <label>Mode <select value={mode} onChange={(e) => setMode(e.target.value)}><option value="snapshot">Keep running</option><option value="suspend">Suspend</option><option value="stop">Stop</option></select></label><button className="primary">Back up now</button></form>
+  return <><div className="inline"><button className="primary" onClick={onBackup}>Back up now…</button></div>
     {storages.map((s) => <Needs key={s} cluster={r.cluster} path={`/storage/${s}`} priv="Datastore.AllocateSpace" why={`Proxmox leaves out the backups on ${s}.`} />)}
     <Needs cluster={r.cluster} path={`/vms/${r.vmid}`} priv="VM.Backup" why="Proxmox leaves out this guest's backups." />
     {error && <p className="error pad">{error}</p>}{list ? <Volumes list={list} withStorage run={run} empty="No backups to show." at={(v) => all.find((x) => x.type === "storage" && x.cluster === r.cluster && x.node === r.node && x.storage === v.volid.split(":")[0])} /> : <div className="empty">Loading…</div>}</>;

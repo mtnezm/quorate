@@ -194,19 +194,57 @@ async fn guest_config(app: State<'_, App>, cluster: String, node: String, kind: 
     app.client(&cluster).await?.call(Method::PUT, &path, &form).await
 }
 
-/// `remove` defaults to on in Proxmox, which would prune older backups of the guest.
-fn backup_form(vmid: u32, storage: String, mode: String) -> [(&'static str, String); 5] {
-    [("vmid", vmid.to_string()), ("storage", storage), ("mode", mode), ("compress", "zstd".into()), ("remove", "0".into())]
+#[derive(Deserialize)]
+struct Backup {
+    storage: String,
+    mode: String,
+    compress: String,
+    notify: String,
+    mailto: String,
+    /// One line; newlines and backslashes arrive escaped, as Proxmox wants them.
+    notes: String,
+    detect: String,
+    protect: bool,
+    prune: bool,
+}
+
+/// `remove` defaults to on in Proxmox, which would prune older backups of the guest, so it is always sent.
+fn backup_form(vmid: u32, b: Backup) -> Res<Vec<(&'static str, String)>> {
+    pve::check_id(&b.storage)?;
+    if !matches!(b.mode.as_str(), "snapshot" | "suspend" | "stop")
+        || !matches!(b.compress.as_str(), "zstd" | "lzo" | "gzip" | "0")
+        || !matches!(b.notify.as_str(), "notification-system" | "legacy-sendmail" | "none")
+        || !matches!(b.detect.as_str(), "" | "data" | "metadata")
+        || b.notes.contains(char::is_control) || b.mailto.contains(char::is_control)
+    {
+        return Err("Unsupported backup option".into());
+    }
+    let mut form = vec![
+        ("vmid", vmid.to_string()), ("storage", b.storage), ("mode", b.mode), ("compress", b.compress), ("notification-mode", b.notify),
+        ("remove", u8::from(b.prune).to_string()), ("protected", u8::from(b.protect).to_string()),
+    ];
+    for (key, v) in [("notes-template", b.notes), ("mailto", b.mailto), ("pbs-change-detection-mode", b.detect)] {
+        if !v.is_empty() {
+            form.push((key, v));
+        }
+    }
+    Ok(form)
 }
 
 #[tauri::command]
-async fn guest_backup(app: State<'_, App>, cluster: String, node: String, vmid: u32, storage: String, mode: String) -> Res<Value> {
-    pve::check_id(&storage)?;
-    if !matches!(mode.as_str(), "snapshot" | "suspend" | "stop") {
-        return Err("Unsupported backup mode".into());
-    }
-    let form = backup_form(vmid, storage, mode);
+async fn guest_backup(app: State<'_, App>, cluster: String, node: String, vmid: u32, options: Backup) -> Res<Value> {
+    let form = backup_form(vmid, options)?;
     app.client(&cluster).await?.call(Method::POST, &format!("{}/vzdump", pve::node_path(&node)?), &form).await
+}
+
+/// Never sends `force`, so Proxmox refuses a running guest. DELETE takes its options in the URL.
+fn delete_path(node: &str, kind: &str, vmid: u32, purge: bool, strays: bool) -> Res<String> {
+    Ok(format!("{}?purge={}&destroy-unreferenced-disks={}", pve::guest_path(node, kind, vmid)?, u8::from(purge), u8::from(strays)))
+}
+
+#[tauri::command]
+async fn guest_delete(app: State<'_, App>, cluster: String, node: String, kind: String, vmid: u32, purge: bool, strays: bool) -> Res<Value> {
+    app.client(&cluster).await?.call(Method::DELETE, &delete_path(&node, &kind, vmid, purge, strays)?, &[]).await
 }
 
 /// Only an explicit overwrite sends `force`; otherwise Proxmox refuses an ID that is in use.
@@ -327,7 +365,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             list_clusters, probe, add_cluster, remove_cluster, pve_get, guest_power, guest_migrate, snapshot,
-            guest_config, guest_backup, guest_restore, volume_delete, volume_protect, guest_clone, service_restart, task_stop, console_open, console_send, console_close
+            guest_config, guest_backup, guest_restore, guest_delete, volume_delete, volume_protect, guest_clone, service_restart, task_stop, console_open, console_send, console_close
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Quorate");
@@ -337,7 +375,16 @@ fn main() {
 mod tests {
     #[test]
     fn a_backup_never_prunes_older_ones() {
-        assert!(super::backup_form(100, "s".into(), "snapshot".into()).contains(&("remove", "0".into())));
+        let b = |mode: &str, notes: &str, prune| super::backup_form(100, super::Backup { storage: "s".into(), mode: mode.into(), compress: "zstd".into(), notify: "none".into(), mailto: "".into(), notes: notes.into(), detect: "".into(), protect: false, prune });
+        assert!(b("snapshot", "x", false).unwrap().contains(&("remove", "0".into())), "only when asked to");
+        assert!(b("snapshot", "x", true).unwrap().contains(&("remove", "1".into())));
+        assert!(b("now", "x", false).is_err() && b("stop", "a\nb", false).is_err());
+    }
+
+    #[test]
+    fn deleting_a_guest_is_never_forced() {
+        assert_eq!(super::delete_path("n1", "lxc", 110, false, true).unwrap(), "/nodes/n1/lxc/110?purge=0&destroy-unreferenced-disks=1");
+        assert!(super::delete_path("n1", "storage", 110, false, false).is_err());
     }
 
     #[test]
